@@ -34,6 +34,21 @@ class ProseProfileTests(unittest.TestCase):
             self.assertIn("纯对白串",[item[1] for item in self.story.find_prose_style_warnings(four)])
             self.assertNotIn("纯对白串",[item[1] for item in self.story.find_prose_style_warnings(four.rsplit("\n\n",1)[0])])
 
+    def test_cognition_words_per_k_counts_narrative_hits(self):
+        prose="明白"+"明白"+"他"*96
+        metrics=self.story._prose_metrics(prose)
+        self.assertAlmostEqual(metrics["叙述认知词/千字"],20.0)
+
+    def test_cognition_words_in_dialogue_are_not_counted(self):
+        prose="“我明白，你知道。”"+"他"*97
+        metrics=self.story._prose_metrics(prose)
+        self.assertEqual(metrics["叙述认知词/千字"],0.0)
+
+    def test_cognition_words_skip_known_false_positives(self):
+        noise="他把锤子在手心里磕了磕，托在掌心里，在心里回了一句，帽子不知道丢在了哪儿，抱在怀里掂了掂，看得清清楚楚，能看出纹路。"
+        self.assertEqual(self.story._prose_metrics(noise)["叙述认知词/千字"],0.0)
+        self.assertGreater(self.story._prose_metrics("他心里有数，也知道是谁。")["叙述认知词/千字"],0.0)
+
     def test_title_does_not_count_toward_register_gate(self):
         with mock.patch.object(self.story,"LINT_CONFIG",{"light_register":{"enabled":True,"pattern":"明早","block_per_k":1}}):
             chapter={"fm":{"chapter":1}}

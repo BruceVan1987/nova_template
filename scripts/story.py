@@ -15,9 +15,13 @@
     context ...                 按任务生成可解释、有字符预算的上下文包
     context-audit               检查常驻上下文体积与归档边界
     review-start <章号> --stage overall|language  输出独立冷读正文并开始一轮记录
+    review-diff <章号>          对比上次独立审阅的快照，给出改动比例和审阅档位
     review-finish <章号> --stage overall|language 核验本轮记录并绑定正文版本
     review-check <章号>         只读核验两轮记录、版本和问题处置
-    ready-chapter <章号>        记录核验及 lint 后置为待审核，不生成正稿
+    prose-metrics <章号>        交稿比数：碎句率、一句话成段、叙述句均长、叙述认知词与重合率
+    cut-check <原稿> <删后稿>   删稿核对：确认删后稿没有新加字
+    cut-apply <草稿> <删句清单> 按删句清单安全删除正文（控制卡不动，找不到不改）
+    ready-chapter <章号>        核验通过后置为待审核，不生成正稿
 
 用法示例：
     python3 scripts/story.py new-chapter 1 第一章标题
@@ -52,6 +56,10 @@ CHAPTERS_INDEX_PATH = CHAPTERS_DIR / "_index.md"
 CHARACTERS_DIR = ROOT / "characters"
 WORLDBUILDING_DIR = ROOT / "worldbuilding"
 PLOT_ARCS_DIR = ROOT / "plot" / "arcs"
+# 场面推理链：规划侧写在 plot/logic/（写手不读 plot/），写手落笔前自己盘的写在
+# .story-cache/logic/。两份都不进写作包，只供核对；正文照抄它们会在交稿比数里露出来。
+PLOT_LOGIC_DIR = ROOT / "plot" / "logic"
+WRITER_LOGIC_DIR = ROOT / ".story-cache" / "logic"
 TIMELINE_PATH = ROOT / "plot" / "timeline.md"
 CHARACTER_PIPELINE_PATH = ROOT / "plot" / "character-pipeline.md"
 PROMISES_INDEX = ROOT / "continuity" / "promises" / "_index.md"
@@ -1027,6 +1035,109 @@ def _review_prose(chapter):
     return build_final_content(chapter["fm"], chapter["body"])
 
 
+HANZI_RE = re.compile(r"[\u4e00-\u9fff]")
+QUOTE_RE = re.compile(r"“[^”]*”")
+# 叙述替人物讲心里话的代理词。不算常见误报用法：手心里、掌心里、在心里回话，
+# “不知道”这类口头套话；“清楚”“看出”“掂了”多半是看见了或手上掂分量，不列。
+COGNITION_PATTERNS = [re.compile(p) for p in (
+    "明白", "想到", "意识到", "(?<![手掌])心里(?![回答说应骂])", "算盘", "有数", "懒得", "(?<!不)知道",
+    "想起", "觉得", "想通", "琢磨", "估摸", "心想", "打定", "说服")]
+
+
+def _prose_metrics(prose, card_view="", logic_text=""):
+    """交稿比数：碎句率、一句话成段、叙述句均长、叙述认知词密度、与控制卡和推理链逐字重合。只作参照，不判对错。"""
+    text = re.sub(r"^#.*$", "", prose, flags=re.MULTILINE)
+    text = text.split("\n---\n", 1)[0]
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", text) if HANZI_RE.search(p)]
+    one_line = sum(1 for p in paragraphs if len([x for x in re.split(r"[。！？]+", p) if HANZI_RE.search(x)]) <= 1)
+    narrative = QUOTE_RE.sub("。", text)  # 对白处断句，免得前后两段叙述被拼成一句
+    clauses = [x for x in re.split(r"[，。！？；：、]", narrative) if HANZI_RE.search(x)]
+    tiny = sum(1 for x in clauses if len(HANZI_RE.findall(x)) <= 3)
+    sentences = [len(HANZI_RE.findall(x)) for x in re.split(r"[。！？]", narrative) if HANZI_RE.search(x)]
+    narrative_hanzi = len(HANZI_RE.findall(narrative))
+    cognition_hits = sum(len(pattern.findall(narrative)) for pattern in COGNITION_PATTERNS)
+
+    def shingles(value, size=8):
+        chars = "".join(HANZI_RE.findall(value))
+        return {chars[i:i + size] for i in range(max(len(chars) - size + 1, 0))}
+
+    prose_sh, card_sh, logic_sh = shingles(text), shingles(card_view), shingles(logic_text)
+    return {
+        "字数": len(HANZI_RE.findall(text)),
+        "碎句率": tiny / len(clauses) if clauses else 0.0,
+        "一句话成段": one_line / len(paragraphs) if paragraphs else 0.0,
+        "叙述句均长": sum(sentences) / len(sentences) if sentences else 0.0,
+        "叙述认知词/千字": cognition_hits / narrative_hanzi * 1000 if narrative_hanzi else 0.0,
+        "与卡重合": len(prose_sh & card_sh) / len(prose_sh) if prose_sh and card_sh else 0.0,
+        "与推理链重合": len(prose_sh & logic_sh) / len(prose_sh) if prose_sh and logic_sh else 0.0,
+    }
+
+
+def _read_project_config():
+    try:
+        return json.loads((ROOT / "novel-project.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _logic_paths(number):
+    """本章的规划推理链与写手盘点；不存在的不列。"""
+    names = [PLOT_LOGIC_DIR / f"{number:04d}.md", WRITER_LOGIC_DIR / f"{number:04d}.md"]
+    return [path for path in names if path.exists()]
+
+
+def _chapter_metrics(chapter):
+    _hydrate_chapter(chapter)
+    logic = "\n".join(path.read_text(encoding="utf-8") for path in _logic_paths(chapter["fm"].get("chapter") or 0))
+    return _prose_metrics(_review_prose(chapter), _control_card_view(chapter["body"]), logic)
+
+
+def cmd_prose_metrics(args):
+    chapters = sorted(_load_chapters(full=False), key=lambda c: c["fm"].get("chapter") or 0)
+    target = next((c for c in chapters if c["fm"].get("chapter") == args.chapter), None)
+    if not target:
+        print(f"错误：找不到第 {args.chapter} 章", file=sys.stderr)
+        return 1
+    if args.baseline:
+        base = [c for c in chapters if c["fm"].get("chapter") in args.baseline]
+    else:
+        base = [c for c in chapters if c["fm"].get("status") == "已确认"
+                and (c["fm"].get("chapter") or 0) < args.chapter][-3:]
+    rows = [(c["fm"]["chapter"], _chapter_metrics(c)) for c in base + [target]]
+    keys = ["字数", "碎句率", "一句话成段", "叙述句均长", "叙述认知词/千字", "与卡重合", "与推理链重合"]
+    fmt = lambda k, v: f"{v:.0f}" if k == "字数" else (f"{v:.1f}" if k in ("叙述句均长", "叙述认知词/千字") else f"{v:.1%}")
+    print("| 章 | " + " | ".join(keys) + " |")
+    print("|---" * (len(keys) + 1) + "|")
+    for number, metrics in rows:
+        mark = "（本章）" if number == args.chapter else ""
+        print(f"| {number}{mark} | " + " | ".join(fmt(k, metrics[k]) for k in keys) + " |")
+    reference = _read_project_config().get("prose_reference") or {}
+    if reference:
+        cells = [fmt(k, reference[k]) if k in reference else "—" for k in keys]
+        print(f"| {reference.get('name', '参照基线')} | " + " | ".join(cells) + " |")
+    if base:
+        target_metrics = rows[-1][1]
+        notes = []
+        for key in [k for k in keys[1:-1] if k != "叙述认知词/千字"]:  # 认知词只在偏高时提示，见下
+            values = [m[key] for _, m in rows[:-1]]
+            low, high = min(values), max(values)
+            if target_metrics[key] > high * 1.2:
+                notes.append(f"{key}高于基线（{fmt(key, low)}～{fmt(key, high)}）")
+            elif target_metrics[key] < low * 0.8:
+                notes.append(f"{key}低于基线（{fmt(key, low)}～{fmt(key, high)}）")
+        cognition_values = [m["叙述认知词/千字"] for _, m in rows[:-1]]
+        if target_metrics["叙述认知词/千字"] > max(cognition_values) * 1.2:
+            notes.append(f"叙述认知词 {target_metrics['叙述认知词/千字']:.1f}/千字高于基线，"
+                         "叙述在替人物讲心里话，按写作标准先删评注")
+        if reference.get("碎句率") is not None and target_metrics["碎句率"] > reference["碎句率"] * 3:
+            notes.append(f"碎句率是参照基线的 {target_metrics['碎句率'] / reference['碎句率']:.0f} 倍，先查有没有把动作剁成碎块")
+        if target_metrics["与推理链重合"] > 0.02:
+            notes.append(f"与推理链重合 {target_metrics['与推理链重合']:.1%}，正文在誊写推理，改成让人物照它行动")
+        print("\n基线为作者已确认的章节。" + ("；".join(notes) + "。" if notes else "各项都在基线范围内。")
+              + "数字只作参照，以作者读稿为准。")
+    return 0
+
+
 def _review_dir(chapter):
     return ROOT / ".story-cache" / "reviews" / f"{chapter['fm']['chapter']:04d}"
 
@@ -1273,12 +1384,18 @@ def cmd_review_start(args):
             "rules_sha256": _review_hash(QUALITY_RULES.read_text(encoding="utf-8")),
             "status": "reading", "notes": [],
         }
+        if getattr(args, "independent", False):
+            record["stages"][args.stage]["independent"] = True
         _write_review_record(chapter, record)
-        print(f"开始 {args.stage} 冷读；以下为完整读者正文，不含控制卡及台账。")
+        quiet = getattr(args, "quiet", False)
+        print(f"开始 {args.stage} 冷读；" + ("正文见快照文件，需要时按段读取。" if quiet
+              else "以下为完整读者正文，不含控制卡及台账。"))
         print(f"快照：{snapshot}")
         print(f"记录：{_review_dir(chapter) / 'record.json'}")
-        print("仅填写 notes 和 findings；读完再执行 review-finish。\n")
-        print(prose, end="")
+        print("仅填写 notes 和 findings；读完再执行 review-finish。")
+        if not quiet:
+            print()
+            print(prose, end="")
         return 0
     except (OSError, ValueError) as exc:
         return _print_review_errors([str(exc)])
@@ -1301,6 +1418,113 @@ def cmd_review_finish(args):
         return 0
     except (OSError, ValueError) as exc:
         return _print_review_errors([str(exc)])
+
+
+REVIEW_DIFF_TIERS = (
+    (0.05, "局部复读", "不派独立审阅；整体轮与语言轮都由主执行者复读改动段及前后各一段"),
+    (0.30, "独立语言审阅", "派一次独立语言审阅；整体轮由主执行者复读改动段及前后三段"),
+    (None, "两轮独立审阅", "整体与语言各派一次独立审阅"),
+)
+
+
+def _review_diff_base(record):
+    """最近一次标记为独立审阅的快照；没有标记时退回最早的快照。"""
+    checks = [h.get("check") for h in record["history"] if isinstance(h, dict)]
+    checks += [record["stages"].get(stage) for stage in REVIEW_STAGES]
+    checks = [c for c in checks if isinstance(c, dict) and c.get("prose_sha256")]
+    if not checks:
+        raise ValueError("记录里没有任何快照；先执行 review-start")
+    independent = [c for c in checks if c.get("independent")]
+    return (independent or checks[:1])[-1]["prose_sha256"], bool(independent)
+
+
+def _review_changed_chars(old, new):
+    """按段落对齐后，在改动段内逐字比较，返回改动字数和新增整段数。"""
+    import difflib
+    strip = lambda text: re.sub(r"\s", "", text)
+    old_paras = [strip(p) for p in old.splitlines() if strip(p)]
+    new_paras = [strip(p) for p in new.splitlines() if strip(p)]
+    changed, inserted = 0, 0
+    matcher = difflib.SequenceMatcher(None, old_paras, new_paras, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            continue
+        if tag == "insert":
+            inserted += j2 - j1
+        a, b = "".join(old_paras[i1:i2]), "".join(new_paras[j1:j2])
+        inner = difflib.SequenceMatcher(None, a, b, autojunk=False)
+        for t, x1, x2, y1, y2 in inner.get_opcodes():
+            if t != "equal":
+                changed += max(x2 - x1, y2 - y1)
+    return changed, inserted, len("".join(old_paras))
+
+
+def cmd_review_diff(args):
+    """只读：对比当前正文与上次独立审阅的快照，给出改动比例和建议的审阅档位。"""
+    try:
+        chapter = _review_target(args.chapter)
+        record = _read_review_record(chapter)
+        base = getattr(args, "base", None)
+        marked = True
+        if not base:
+            base, marked = _review_diff_base(record)
+        old = _review_snapshot(chapter, base)
+        changed, inserted, total = _review_changed_chars(old, _review_prose(chapter))
+        ratio = changed / total if total else 0.0
+        label, advice = next((l, a) for limit, l, a in REVIEW_DIFF_TIERS
+                             if limit is None or ratio < limit)
+        print(f"对比快照：{base[:12]}{'' if marked else '（记录里没有独立审阅标记，按最早快照计）'}")
+        print(f"改动约 {changed} 字／原文 {total} 字，占 {ratio:.1%}；新增整段 {inserted} 段")
+        print(f"建议档位：{label}。{advice}")
+        print("比例只是机械参考：改动了事实、因果、关键选择、结局或新增整幕，按独立审阅处理；"
+              "作者亲手改的部分不论比例按局部复读。")
+        return 0
+    except (OSError, ValueError) as exc:
+        return _print_review_errors([str(exc)])
+
+
+def cmd_cut_check(args):
+    """删稿核对：删后稿里每个字都得按原顺序出自原稿（不计空白）；有新加的字就列出来。"""
+    import difflib
+    try:
+        original = Path(args.original).read_text(encoding="utf-8")
+        cut = Path(args.cut).read_text(encoding="utf-8")
+    except OSError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 2
+    before = re.sub(r"\s", "", original)
+    after = re.sub(r"\s", "", cut)
+    matcher = difflib.SequenceMatcher(None, before, after, autojunk=False)
+    added = [after[j1:j2] for tag, _, _, j1, j2 in matcher.get_opcodes() if tag in ("insert", "replace")]
+    print(f"原稿 {len(before)} 字，删后 {len(after)} 字，删掉 {len(before) - len(after) + sum(map(len, added))} 字，新加 {sum(map(len, added))} 字")
+    for piece in added[:20]:
+        print(f"[新加] {piece}")
+    return 1 if added else 0
+
+
+def cmd_cut_apply(args):
+    """按删句清单删稿：清单一行一句，原句照抄；只删正文（控制卡不动），找不到的句子列出来，什么都不改。"""
+    path = Path(args.draft)
+    try:
+        text = path.read_text(encoding="utf-8")
+        wanted = [line.strip() for line in Path(args.cuts).read_text(encoding="utf-8").splitlines()]
+    except OSError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 2
+    wanted = [line.lstrip("-*0123456789.、） ").strip() for line in wanted if line.strip()]
+    split = text.rfind("\n---\n") if "## 本章控制卡" in text else -1
+    head, body = (text[:split], text[split:]) if split >= 0 else ("", text)
+    missing = [line for line in wanted if body.count(line) != 1]
+    if missing:
+        for line in missing:
+            print(f"[找不到或不唯一] {line}", file=sys.stderr)
+        return 1
+    for line in wanted:
+        body = body.replace(line, "", 1)
+    body = re.sub(r"\n{3,}", "\n\n", body)
+    _atomic_write_text(path, head + body)
+    print(f"已删 {len(wanted)} 句，正文 {count_prose_words(body)} 字")
+    return 0
 
 
 def cmd_review_check(args):
@@ -4067,9 +4291,24 @@ def main():
     p_confirm.add_argument("chapter", type=int, help="章号（整数）")
     p_confirm.set_defaults(func=cmd_confirm_chapter)
 
+    p_cut = sub.add_parser("cut-check", help="删稿核对：删后稿只能从原稿里删，不能加字")
+    p_cut.add_argument("original")
+    p_cut.add_argument("cut")
+    p_cut.set_defaults(func=cmd_cut_check)
+
+    p_cut_apply = sub.add_parser("cut-apply", help="按删句清单删正文：一行一句、原句照抄，找不到就不改")
+    p_cut_apply.add_argument("draft")
+    p_cut_apply.add_argument("cuts")
+    p_cut_apply.set_defaults(func=cmd_cut_apply)
+
     p_review_text = sub.add_parser("review-text", help="只读输出草稿正文，不写缓存或记录")
     p_review_text.add_argument("chapter", type=int)
     p_review_text.set_defaults(func=cmd_review_text)
+
+    p_metrics = sub.add_parser("prose-metrics", help="交稿比数：与作者已确认章节比碎句率、一句话成段、叙述句均长、叙述认知词与重合率")
+    p_metrics.add_argument("chapter", type=int)
+    p_metrics.add_argument("--baseline", type=int, nargs="*", help="基线章号，默认取本章之前最近三章已确认章节")
+    p_metrics.set_defaults(func=cmd_prose_metrics)
 
     p_plan = sub.add_parser("plan-check", help="只读核验本章时间范围和逐幕计划结构")
     p_plan.add_argument("chapter", type=int)
@@ -4079,7 +4318,17 @@ def main():
         p_review = sub.add_parser(name, help="开始/完成一轮绑定正文版本的冷读记录")
         p_review.add_argument("chapter", type=int, help="目标章号")
         p_review.add_argument("--stage", required=True, choices=REVIEW_STAGES)
+        if name == "review-start":
+            p_review.add_argument("--independent", action="store_true",
+                                  help="本轮快照交给独立审阅者；review-diff 以它为对比基准")
+            p_review.add_argument("--quiet", action="store_true",
+                                  help="只打印快照和记录路径，不把整章正文打进主执行者的上下文")
         p_review.set_defaults(func=handler)
+
+    p_review_diff = sub.add_parser("review-diff", help="只读：对比上次独立审阅的快照，给出改动比例和审阅档位")
+    p_review_diff.add_argument("chapter", type=int, help="目标章号")
+    p_review_diff.add_argument("--base", help="指定对比快照的正文指纹；默认取最近一次独立审阅")
+    p_review_diff.set_defaults(func=cmd_review_diff)
 
     p_review_check = sub.add_parser("review-check", help="只读核验冷读记录、正文版本及问题处置")
     p_review_check.add_argument("chapter", type=int, help="目标章号")
