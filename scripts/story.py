@@ -98,7 +98,7 @@ DEFAULT_PROJECT_CONFIG = {
         "state_bytes": 15000,
         "promises_bytes": 10000,
         "questions_bytes": 6000,
-        "style_guide_bytes": 16000,
+        "style_guide_bytes": 8000,
         "act_cell_chars": 120,
         "card_write_view_ratio": 0.25,
         "core_total_bytes": 50000,
@@ -1763,65 +1763,8 @@ def _extract_section(text, heading):
 
 
 def _quality_rules_view(task):
-    """按工作阶段读取同一份质量规范。
-
-    开写时只给模型正向的声口、人物关系与叙事发动机，避免把知情审计、
-    禁用项和交稿清单提前写成正文里的自证句。改稿与冷读仍读取全文。
-    """
-    source = QUALITY_RULES.read_text(encoding="utf-8")
-    if task != "write":
-        return source
-
-    parts = [
-        "# 写作质量规范（开写视图）",
-        "",
-        "> 本视图从同一份 `style-guide.md` 提取，只负责把场景写活。",
-        "> 人物事实与知情范围在此阶段静默生效，不要把‘谁不知道什么、什么没有发生、这不代表什么’写进正文。",
-        "> 完稿后另用 `context --task review` 载入完整规范做冷读审计。",
-    ]
-    for heading in ("1. 基本声口", "2. 对话与人物关系", "5. 叙事发动机与节奏"):
-        section = _extract_section(source, heading)
-        if section:
-            # 「落笔前自检」是落笔前的操作清单，只在写/改包最末单独成块，
-            # 开写视图的中段不重复载入。
-            parts.extend(["", f"## {heading}", "", *_drop_subsection(section, "落笔前自检")])
-    return "\n".join(parts).strip() + "\n"
-
-
-def _drop_subsection(lines, heading):
-    """从行列表中删掉 `### heading` 小节：从标题行起到下一个同级或更高级标题。"""
-    kept, skip_level = [], None
-    for line in lines:
-        match = re.match(r"^(#+)\s+(.+?)\s*$", line)
-        if skip_level is not None:
-            if match and len(match.group(1)) <= skip_level:
-                skip_level = None
-            else:
-                continue
-        if match and match.group(2) == heading:
-            skip_level = len(match.group(1))
-            continue
-        kept.append(line)
-    return kept
-
-
-def _self_check_excerpt():
-    """提取唯一规范「落笔前自检」小节正文，作为写/改包最末的自检清单。
-
-    内容运行时取自 style-guide.md，不在别处复制条目；文件或小节缺失时
-    返回空串不放尾块，由 context-audit / rules_audit 报告缺失。
-    """
-    if not QUALITY_RULES.exists():
-        return ""
-    lines = _extract_section(QUALITY_RULES.read_text(encoding="utf-8"), "落笔前自检")
-    body = "\n".join(lines).strip()
-    if not body:
-        return ""
-    return (
-        "> 以下取自 `references/style-guide.md` 的「落笔前自检」。"
-        "本包里除上章结尾原文和声口样本以外，都是台账，只提供事实，不提供语气。\n\n"
-        f"{body}\n"
-    )
+    """写前标准整份载入：现在 style-guide.md 本身就是精简的写前正面标准，不再切片。"""
+    return QUALITY_RULES.read_text(encoding="utf-8")
 
 
 def _is_quality_rules_path(path):
@@ -2688,18 +2631,17 @@ def _render_context_package(task, chapter, focuses, candidates, targets, max_cha
                     previous_arc.reason = "--include；" + previous_arc.reason
             continue
         if _is_quality_rules_path(candidate.path) and candidate.merge_into_quality_rules:
-            # 唯一规范只保留本任务对应视图；显式纳入或其他入口只能提高
-            # 优先级，不能借不同标签／等价路径把全文带回 write 包。
-            # 落笔前自检尾块是独立的操作清单，跳出不参与合并。
+            # 写作标准在上下文包里只载入一次；显式纳入或别名入口只合并优先级与排序。
             if quality_rules is None:
                 quality_rules = ContextCandidate(
-                    candidate.priority, "写作质量规范", QUALITY_RULES,
-                    _quality_rules_view(task),
-                    "开写只载正向写作视图" if task == "write" else "载入完整规范",
+                    candidate.priority, "写作标准", QUALITY_RULES,
+                    _quality_rules_view(task), "唯一写作标准，全文", order=candidate.order,
                 )
                 unique.append(quality_rules)
-            elif CONTEXT_PRIORITIES.index(candidate.priority) < CONTEXT_PRIORITIES.index(quality_rules.priority):
-                quality_rules.priority = candidate.priority
+            else:
+                quality_rules.order = max(quality_rules.order, candidate.order)
+                if CONTEXT_PRIORITIES.index(candidate.priority) < CONTEXT_PRIORITIES.index(quality_rules.priority):
+                    quality_rules.priority = candidate.priority
             if candidate.reason == "--include" and not quality_rules.reason.startswith("--include"):
                 quality_rules.reason = "--include；" + quality_rules.reason
             continue
@@ -2992,13 +2934,6 @@ def build_context(task, chapter, focuses=None, includes=None, max_chars=None, vo
             "P0", f"声口样章：第{voice_chapter}章", voice_path, voice_text,
             "显式指定；只作 HOW 参照，不作事实来源", order=3,
         ))
-    elif task in ("write", "revise"):
-        default_voice = _default_voice_samples(chapters)
-        if default_voice:
-            candidates.append(ContextCandidate(
-                "P0", "声口样本", VOICE_SAMPLES_PATH, default_voice,
-                "默认载入作者认可的正文节选；只作 HOW 参照，排在落笔前自检之前", order=3,
-            ))
     if task in ("revise", "review") and target:
         scene_log = _scene_log_sections(chapter)
         if scene_log:
@@ -3044,25 +2979,14 @@ def build_context(task, chapter, focuses=None, includes=None, max_chars=None, vo
                 order=2 if task == "write" else 0,
             ))
 
-    # 正文质量只有一个事实源。write 包只取其中正向写作段；revise/review
-    # 载入全文做事实、知情与去 AI 味审计。这样边界是静默过滤器，不是正文素材。
+    # 写作标准只有一个事实源；写包和改包把它放在包末，落笔前最后读。
     if task in ("write", "revise", "review") and QUALITY_RULES.exists():
         candidates.append(ContextCandidate(
-            "P0", "写作质量规范", QUALITY_RULES,
+            "P0", "写作标准", QUALITY_RULES,
             _quality_rules_view(task),
-            "开写只载正向写作视图" if task == "write" else "冷读/改稿载入完整规范",
+            "唯一写作标准，全文",
+            order=4 if task in ("write", "revise") else 0,
         ))
-
-    # 「落笔前自检」只放进写/改包最末，单独成块、不并入写作质量规范；
-    # 规范缺这一节时不放尾块，由 context-audit / rules_audit 报告缺失。
-    if task in ("write", "revise"):
-        self_check = _self_check_excerpt()
-        if self_check:
-            candidates.append(ContextCandidate(
-                "P0", "落笔前自检", QUALITY_RULES, self_check,
-                "唯一规范第 1 节原文；落笔前最后读，排在声口样本之后",
-                order=4, merge_into_quality_rules=False,
-            ))
 
     if arc and task != "write":
         candidates.append(ContextCandidate("P0", f"当前 arc：{arc.stem}", arc, arc_text, "章号落入进行中最具体 arc；已锁定单元必读"))
@@ -3255,14 +3179,12 @@ def cmd_context(args):
     return 0
 
 
-def _self_check_tail_ok(selected):
-    voices = [c for c in selected if c.label == "声口样本" or c.label.startswith("声口样章")]
-    tails = [c for c in selected if c.label == "落笔前自检"]
-    if _self_check_excerpt() and not tails:
+def _standard_last_ok(selected):
+    """写包、改包的最后一块必须是写作标准。"""
+    standards = [c for c in selected if _is_quality_rules_path(c.path)]
+    if len(standards) != 1:
         return False
-    if tails and any(c.order >= tails[0].order for c in selected if c not in tails):
-        return False
-    return not voices or all(c.order <= voices[0].order for c in selected if c not in tails)
+    return not any(c.order >= standards[0].order for c in selected if c is not standards[0])
 
 
 def _full_timeline_loaded(selected):
@@ -3547,16 +3469,14 @@ def cmd_context_audit(args):
                 _is_quality_rules_path(candidate.path) and candidate.merge_into_quality_rules
                 for candidate in selected
             ) == 1
-            tail_ok = True
-            if VOICE_SAMPLES_PATH.exists():
-                tail_ok = _self_check_tail_ok(selected)
+            tail_ok = _standard_last_ok(selected)
             status = (
                 "OK" if estimate <= default_context_limit and has_state and has_timeline and has_quality_rules
                 and not omitted_direct and not missing_materials and tail_ok else "缺项"
             )
             print(f"- 最近章写作包: {estimate}/{default_context_limit} 字符 [{status}]")
             if not tail_ok:
-                print("  - 默认声口样本与落笔前自检未载入，或没有按序排在包末")
+                print("  - 写作标准未排在包末")
             failed |= not tail_ok
             if omitted_direct:
                 names = "、".join(candidate.path.stem for candidate in omitted_direct)
@@ -3568,7 +3488,7 @@ def cmd_context_audit(args):
             if missing_materials:
                 print(f"  - 缺少 P0 章节必需资料: {'、'.join(missing_materials)}")
             if not has_quality_rules:
-                print("  - 写作质量规范未且仅未载入一次")
+                print("  - 写作标准未且仅未载入一次")
             failed |= estimate > default_context_limit or not has_state or not has_timeline or not has_quality_rules or bool(omitted_direct) or bool(missing_materials)
         except ValueError as exc:
             print(f"- 最近章写作包: 失败（{exc}）")
@@ -3584,9 +3504,7 @@ def cmd_context_audit(args):
                     _is_quality_rules_path(candidate.path) and candidate.merge_into_quality_rules
                     for candidate in selected
                 ) == 1
-                tail_ok = True
-                if task == "revise" and VOICE_SAMPLES_PATH.exists():
-                    tail_ok = _self_check_tail_ok(selected)
+                tail_ok = _standard_last_ok(selected) if task == "revise" else True
                 status = "OK" if has_state and has_timeline and has_quality_rules and not missing_materials and tail_ok else "缺项"
                 print(f"- 最近章{task}包当前状态: [{status}]")
                 if not has_state:
@@ -3596,9 +3514,9 @@ def cmd_context_audit(args):
                 if missing_materials:
                     print(f"  - 缺少 P0 章节必需资料: {'、'.join(missing_materials)}")
                 if not has_quality_rules:
-                    print("  - 写作质量规范未且仅未载入一次")
+                    print("  - 写作标准未且仅未载入一次")
                 if not tail_ok:
-                    print("  - 声口样本与落笔前自检没有按序排在包末")
+                    print("  - 写作标准未排在包末")
                 failed |= not has_state or not has_timeline or not has_quality_rules or bool(missing_materials) or not tail_ok
             except ValueError as exc:
                 print(f"- 最近章{task}包: 失败（{exc}）")

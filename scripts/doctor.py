@@ -145,6 +145,7 @@ def template_cleanliness_problems():
         "worldbuilding/systems/*.md",
         "worldbuilding/factions/*.md",
         "plot/arcs/*.md",
+        "references/style-examples/*.md",
     )
     for pattern in content_patterns:
         for path in ROOT.glob(pattern):

@@ -81,10 +81,9 @@ class ContextQualityRulesTests(unittest.TestCase):
         return self.story.build_context(task, 2, **kwargs)
 
     def quality_candidates(self, candidates):
-        # 「落笔前自检」尾块同样引规范路径，但是独立清单，不算规范主块。
         return [
             candidate for candidate in candidates
-            if candidate.path.resolve() == self.rules.resolve() and candidate.label != "落笔前自检"
+            if candidate.path.resolve() == self.rules.resolve()
         ]
 
     def assert_quality_view(self, task, output, selected, omitted, priority):
@@ -93,15 +92,10 @@ class ContextQualityRulesTests(unittest.TestCase):
         self.assertEqual(self.quality_candidates(omitted), [])
         self.assertEqual(quality[0].priority, priority)
         blocks = re.findall(r"^# \[P\d\] (.+)$", output, re.MULTILINE)
-        self.assertEqual(blocks.count("写作质量规范"), 1)
+        self.assertEqual(blocks.count("写作标准"), 1)
         for marker in ("正向声口标记", "正向对话标记", "正向节奏标记"):
             self.assertEqual(output.count(marker), 1)
-        if task == "write":
-            self.assertIn("写作质量规范（开写视图）", quality[0].content)
-            for marker in ("冷读限知标记", "冷读事实标记", "冷读痕迹标记", "冷读交稿标记"):
-                self.assertNotIn(marker, output)
-        else:
-            self.assertEqual(quality[0].content, self.quality_source)
+        self.assertEqual(quality[0].content, self.quality_source)
 
     def test_default_prose_tasks_require_one_stage_view(self):
         for task in ("write", "revise", "review"):
@@ -171,7 +165,7 @@ class ContextQualityRulesTests(unittest.TestCase):
 
     def test_rules_audit_counts_resolved_sources_not_labels_or_omissions(self):
         output, _, _ = self.build("review")
-        renamed = output.replace("写作质量规范", "另一入口")
+        renamed = output.replace("写作标准", "另一入口")
         alias_source = "来源：`references/quality-link.md`；原因：另一入口\n"
         missing = renamed.replace("来源：`references/style-guide.md`；原因：", "来源：`story.md`；原因：")
         cases = ((renamed, None), (renamed + alias_source, "实际 2 次"), (missing, "实际 0 次"))
@@ -192,37 +186,22 @@ class ContextQualityRulesTests(unittest.TestCase):
             self.assertEqual(self.audit.check_context("review", 2), [])
         self.assertNotIn("--max-chars", run.call_args.args[0])
 
-    def test_write_and_revise_end_with_self_check_tail_block(self):
+    def test_write_and_revise_end_with_the_standard(self):
         for task in ("write", "revise"):
             with self.subTest(task=task):
                 output, _, _ = self.build(task)
                 blocks = re.findall(r"^# \[P\d\] (.+)$", output, re.MULTILINE)
-                self.assertEqual(blocks[-2:], ["声口样本", "落笔前自检"])
-                self.assertIn("自检清单标记-轻度书面词", output)
-        output, selected, _ = self.build("write")
-        main = [c for c in selected if c.label == "写作质量规范"]
-        self.assertEqual(len(main), 1)
-        self.assertNotIn("落笔前自检", main[0].content)
-        self.assertNotIn("### 落笔前自检", output)
-
-    def test_plan_and_review_have_no_self_check_tail_block(self):
-        for task in ("plan", "review"):
-            with self.subTest(task=task):
-                output, _, _ = self.build(task)
-                blocks = re.findall(r"^# \[P\d\] (.+)$", output, re.MULTILINE)
+                self.assertEqual(blocks[-1], "写作标准")
                 self.assertNotIn("落笔前自检", blocks)
-        # review 载入完整规范，原文里的落笔前自检小节仍在主块内。
-        output, _, _ = self.build("review")
-        self.assertIn("### 落笔前自检", output)
-        self.assertIn("自检清单标记-轻度书面词", output)
+                self.assertNotIn("声口样本", blocks)
 
     def test_main_rules_block_still_renders_once_with_include(self):
         for task in ("write", "revise"):
             with self.subTest(task=task):
                 output, _, _ = self.build(task, includes=["references/style-guide.md"])
                 blocks = re.findall(r"^# \[P\d\] (.+)$", output, re.MULTILINE)
-                self.assertEqual(blocks.count("写作质量规范"), 1)
-                self.assertEqual(blocks.count("落笔前自检"), 1)
+                self.assertEqual(blocks.count("写作标准"), 1)
+                self.assertEqual(blocks[-1], "写作标准")
 
     def test_context_audit_counts_resolved_paths_regardless_of_label(self):
         original_build = self.story.build_context

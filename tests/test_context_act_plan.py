@@ -56,8 +56,8 @@ class ContextActPlanTests(unittest.TestCase):
                     self.build(task, max_chars=required - 1)
         output, selected, _ = self.build("write")
         labels = [candidate.label for candidate in sorted(selected, key=lambda candidate: candidate.order)]
-        self.assertEqual(labels[-4:], ["上章结尾原文", "目标章正向控制卡", "声口样本", "落笔前自检"])
-        self.assertTrue(self.story._self_check_tail_ok(selected))
+        self.assertEqual(labels[-3:], ["上章结尾原文", "目标章正向控制卡", "写作标准"])
+        self.assertTrue(self.story._standard_last_ok(selected))
 
     def test_card_length_limits_block_writing_until_trimmed(self):
         long_event = "甲先敲门" + "，又敲了一下" * 30 + "。"

@@ -77,7 +77,7 @@ class WorkflowRoundtripTests(unittest.TestCase):
         package = (self.root / ".story-cache/write.md").read_text(encoding="utf-8")
         self.assertIn("| 1 | 第一日清晨，门外 | 甲先敲门；乙开门后才看见包袱。 |", package)
         self.assertNotIn("知情变化与触发点", package)
-        self.assertIn("落笔前自检", package)
+        self.assertIn("# [P0] 写作标准", package)
         self.assertNotIn("# [P0] 声口样本", package)
 
         spec = importlib.util.spec_from_file_location("workflow_audit", self.root / "scripts/rules_audit.py")

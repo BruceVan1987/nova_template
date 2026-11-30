@@ -178,13 +178,11 @@ class EmptyScaffoldTests(unittest.TestCase):
     def test_write_quality_view_contains_executable_prose_contract(self):
         story = load_story_module()
         view = story._quality_rules_view("write")
-        self.assertIn("现代标准汉语句法", view)
-        self.assertIn("省略号只表示真正的迟疑", view)
-        self.assertIn("人物不只在开口时存在", view)
-        self.assertIn("情绪释放服从处境", view)
-        self.assertIn("控制卡、章纲和状态文件只提供因果", view)
-        self.assertNotIn("## 6. 高频 AI 痕迹", view)
-        self.assertNotIn("落笔前自检", view)
+        self.assertIn("卡要瘦，设计照写", view)
+        self.assertIn("情绪落在手上", view)
+        self.assertIn("信息直说，意思留白", view)
+        self.assertIn("禁止先预告", view)
+        self.assertIn("读者五问", view)
 
     def test_prose_lint_separates_hard_leaks_from_style_risks(self):
         story = load_story_module()

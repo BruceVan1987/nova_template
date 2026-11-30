@@ -73,33 +73,29 @@ class SkeletonGuardTests(unittest.TestCase):
 
     # ---- 声口样本 -------------------------------------------------------
 
-    def test_voice_samples_are_last_in_write_and_revise_only(self):
+    def test_voice_samples_are_not_loaded_by_default(self):
+        # 默认声口样本不再自动进任务包；需要时显式 --voice-chapter 或 --include。
         self.voice_file()
-        for task in ("write", "revise"):
-            with self.subTest(task=task):
-                output, selected, _ = self.story.build_context(task, 2)
-                self.assertEqual(self.labels(output)[-1], "声口样本")
-                self.assertIn("再不开，我就睡你门口", output)
-        for task in ("plan", "review"):
+        for task in ("write", "revise", "plan", "review"):
             with self.subTest(task=task):
                 output, _, _ = self.story.build_context(task, 2)
                 self.assertNotIn("声口样本", self.labels(output))
 
-    def test_write_tail_order_is_ending_then_card_then_voice(self):
+    def test_write_tail_order_is_ending_then_card_then_standard(self):
         self.voice_file()
         output, _, _ = self.story.build_context("write", 2)
-        self.assertEqual(self.labels(output)[-3:], ["上章结尾原文", "目标章正向控制卡", "声口样本"])
+        self.assertEqual(self.labels(output)[-3:], ["上章结尾原文", "目标章正向控制卡", "写作标准"])
 
     def test_configured_sample_that_cannot_fit_fails_instead_of_returning_only_intro(self):
         self.voice_file()
         with self.assertRaisesRegex(ValueError, "超过样本预算"):
             self.story._default_voice_samples(self.story._load_chapters(), max_chars=10)
 
-    def test_explicit_voice_chapter_replaces_default_sample(self):
+    def test_explicit_voice_chapter_is_loaded_before_the_standard(self):
         self.voice_file()
         output, _, _ = self.story.build_context("write", 2, voice_chapter=1)
         labels = self.labels(output)
-        self.assertEqual(labels[-1], "声口样章：第1章")
+        self.assertEqual(labels[-2:], ["声口样章：第1章", "写作标准"])
         self.assertNotIn("声口样本", labels)
 
     def test_broken_anchor_is_reported_and_not_loaded(self):

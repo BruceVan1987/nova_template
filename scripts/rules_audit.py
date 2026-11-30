@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -44,6 +45,7 @@ REQUIRED_PHRASES = (
     (ROOT / ".cursor/skills/revision-continuity/SKILL.md", "plan-check", "改稿未核验计划结构"),
     (ROOT / "references/chapter-review-workflow.md", "language-only", "交稿缺独立语言轮"),
     (ROOT / "references/draft-review-protocol.md", "language-only", "审阅缺语言隔离模式"),
+    (QUALITY_RULES, "读者五问", "写作标准缺读者五问"),
 )
 MUST_REFERENCE_QUALITY_RULES = (
     ROOT / "AGENTS.md",
@@ -58,11 +60,10 @@ MUST_REFERENCE_QUALITY_RULES = (
     ROOT / "scripts" / "story.py",
 )
 CANONICAL_ONLY_PHRASES = (
-    "现代网文大白话",
-    "熟而写生",
-    "分派—执行—汇报—验收",
-    "眼中闪过一丝",
-    "人物不只在开口时存在",
+    "卡要瘦，设计照写",
+    "信息直说，意思留白",
+    "禁止先预告",
+    "情绪落在手上",
 )
 MARKDOWN_LINK_RE = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 SERIAL_CHAPTER_REQUIREMENTS = (
@@ -89,6 +90,28 @@ CONTEXT_FILE_HANDOFF_ENTRYPOINTS = (
 
 def rel(path: Path) -> str:
     return str(path.relative_to(ROOT))
+
+
+def project_limits() -> dict:
+    try:
+        return json.loads((ROOT / "novel-project.json").read_text(encoding="utf-8")).get("limits", {})
+    except (OSError, ValueError):
+        return {}
+
+
+def author_preference_errors() -> list[str]:
+    """写法只写在写作标准里；story.md「基调与文风」只指向它。"""
+    story = ROOT / "story.md"
+    if not story.is_file():
+        return []
+    text = story.read_text(encoding="utf-8")
+    section = re.search(r"^## 基调与文风\s*$(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+    errors = []
+    if section and "style-guide.md" not in section.group(1):
+        errors.append("story.md「基调与文风」应只指向 references/style-guide.md（写作标准）")
+    if section and re.search(r"^\s*-\s", section.group(1), re.MULTILINE):
+        errors.append("story.md「基调与文风」里又写了规矩条目：写法放进写作标准，人物放进人物档案")
+    return errors
 
 
 def latest_chapter() -> int | None:
@@ -189,22 +212,18 @@ def check_context(task: str, chapter: int, includes=()) -> list[str]:
         errors.append(f"{context_label} 上下文生成失败：{result.stderr.strip() or result.stdout.strip()}")
         return errors
     # 只统计实际渲染的来源，不能靠标签，也不能把「因预算省略」清单算作已载入。
-    # 「落笔前自检」尾块同样引规范原文，按块标签排除，不重复计入规范主块。
     count = sum(
         (ROOT / path).resolve() == QUALITY_RULES.resolve()
         for path in re.findall(r"^来源：`([^`]+)`；原因：", result.stdout, re.MULTILINE)
-    )
-    count -= sum(
-        (ROOT / path).resolve() == QUALITY_RULES.resolve()
-        for path in re.findall(
-            r"^# \[P\d\] 落笔前自检\n\n来源：`([^`]+)`；原因：", result.stdout, re.MULTILINE
-        )
     )
     expected_count = int(task in ("write", "revise", "review") or any(
         (ROOT / path).resolve() == QUALITY_RULES.resolve() for path in includes
     ))
     if count != expected_count:
-        errors.append(f"{context_label} 上下文应载入 {expected_count} 次写作质量规范，实际 {count} 次")
+        errors.append(f"{context_label} 上下文应载入 {expected_count} 次写作标准，实际 {count} 次")
+    blocks = re.findall(r"^# \[(?:P\d|TARGET)\] (.+)$", result.stdout, re.MULTILINE)
+    if task in ("write", "revise") and blocks[-1:] != ["写作标准"]:
+        errors.append(f"{context_label} 包末必须是「写作标准」，实际为：{blocks[-1] if blocks else '（无）'}")
     if task == "write":
         source = chapter_card_source(chapter)
         rendered_cards = list(re.finditer(
@@ -214,8 +233,6 @@ def check_context(task: str, chapter: int, includes=()) -> list[str]:
         rendered = rendered_cards[0] if len(rendered_cards) == 1 else None
         if not source or not rendered or (ROOT / rendered.group(1)).resolve() != source[0].resolve() or not write_view_complete(source[1], rendered.group(2)):
             errors.append("write 上下文未在实际 P0 正文区块载入完整的逐幕控制卡写作视图")
-        if "写作质量规范（开写视图）" not in result.stdout:
-            errors.append("write 上下文未使用正向开写视图")
         if "· 当前 arc：" in result.stdout:
             errors.append("write 上下文不应载入整份卷纲")
         for boundary_material in (
@@ -224,25 +241,8 @@ def check_context(task: str, chapter: int, includes=()) -> list[str]:
         ):
             if boundary_material in result.stdout:
                 errors.append(f"write 上下文提前载入边界答辩素材：{boundary_material}")
-        for review_only in ("## 3. 限知、受众与场内连续性", "## 6. 高频 AI 痕迹", "## 7. 交稿前五道门"):
-            if review_only in result.stdout:
-                errors.append(f"write 上下文提前载入冷读内容：{review_only}")
         if "现场记录：" in result.stdout:
             errors.append("write 上下文不应载入逐章现场记录")
-        if "### 落笔前自检" in result.stdout:
-            errors.append("write 上下文的开写视图仍含「落笔前自检」小节；它只应作为包末清单出现")
-    elif expected_count and task in ("plan", "revise", "review") and "## 7. 交稿前五道门" not in result.stdout:
-        errors.append(f"{task} 上下文缺少完整冷读规范")
-    blocks = re.findall(r"^# \[P\d\] (.+)$", result.stdout, re.MULTILINE)
-    if task in ("write", "revise"):
-        voice_labels = [label for label in blocks if label == "声口样本" or label.startswith("声口样章：")]
-        if blocks[-1:] != ["落笔前自检"] or (voice_labels and blocks[-2:-1] != voice_labels):
-            errors.append(
-                f"{context_label} 包末必须是「落笔前自检」；配置声口样本时应紧邻其前，"
-                f"实际为：{'、'.join(blocks[-2:]) if blocks else '（无）'}"
-            )
-    elif "落笔前自检" in blocks:
-        errors.append(f"{context_label} 上下文不应载入「落笔前自检」尾块")
     if "审阅专项：" in result.stdout:
         errors.append(f"{task} 上下文仍载入已废弃的审阅专项")
     return errors
@@ -250,11 +250,12 @@ def check_context(task: str, chapter: int, includes=()) -> list[str]:
 
 def main() -> int:
     errors: list[str] = []
+    limit = project_limits().get("style_guide_bytes", 8000)
 
     if not QUALITY_RULES.is_file():
-        errors.append("缺少 references/style-guide.md")
-    elif len(QUALITY_RULES.read_bytes()) > 16000:
-        errors.append("style-guide.md 超过 16000 字节，可能再次堆积同义规则")
+        errors.append("缺少 references/style-guide.md（写作标准）")
+    elif limit and len(QUALITY_RULES.read_bytes()) > limit:
+        errors.append(f"style-guide.md 超过 {limit} 字节：加一条就合并或删掉一条旧的")
 
     for retired in RETIRED_RULE_FILES:
         if (ROOT / retired).exists():
@@ -294,6 +295,8 @@ def main() -> int:
         errors.extend(context_file_handoff_errors(path))
 
     for phrase in CANONICAL_ONLY_PHRASES:
+        if QUALITY_RULES.is_file() and phrase not in QUALITY_RULES.read_text(encoding="utf-8"):
+            errors.append(f"写作标准里找不到规矩句「{phrase}」，审计清单需要同步")
         for path in RULE_ENTRYPOINTS:
             if path.is_file() and phrase in path.read_text(encoding="utf-8"):
                 errors.append(f"{rel(path)} 复制了只应存在于 style-guide.md 的规则句：{phrase}")
@@ -302,6 +305,9 @@ def main() -> int:
         ROOT / "AGENTS.md",
         ROOT / ".cursor" / "rules" / "novel-style.mdc",
         QUALITY_RULES,
+        ROOT / "references" / "common-errors.md",
+        ROOT / "references" / "style-examples" / "README.md",
+        ROOT / "references" / "technique-notes.md",
         ROOT / "references" / "draft-review-protocol.md",
         ROOT / "references" / "chapter-review-workflow.md",
         ROOT / "references" / "context-reading.md",
@@ -323,6 +329,8 @@ def main() -> int:
             resolved = (path.parent / target).resolve()
             if not resolved.exists():
                 errors.append(f"{rel(path)} 存在断链：{raw_target}")
+
+    errors.extend(author_preference_errors())
 
     chapter = latest_chapter()
     if chapter is not None:
