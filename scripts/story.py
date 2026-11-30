@@ -99,8 +99,15 @@ DEFAULT_PROJECT_CONFIG = {
         "promises_bytes": 10000,
         "questions_bytes": 6000,
         "style_guide_bytes": 8000,
-        "act_cell_chars": 120,
-        "card_write_view_ratio": 0.25,
+        # 从这一章起控制卡必须用场面设计格式；0 表示不强制，旧的六栏逐幕表照旧可用。
+        "card_format_from": 0,
+        # 从这一章起查：控制卡自写字数、卡里的人物心思与因果词、正文字数提示；0 表示不查。
+        "gates_from": 0,
+        "card_own_cjk": 2000,
+        "chapter_max_chars": 0,
+        # 从这一章起控制卡最多 acts_max 幕，多的拆成下一章；0 表示不查。
+        "acts_max": 0,
+        "acts_max_from": 0,
         "core_total_bytes": 50000,
         "character_source_protagonist_bytes": 12000,
         "character_source_other_bytes": 10000,
@@ -838,22 +845,28 @@ promises-planted: []
 promises-paid: []
 ---
 
-<!-- 章节控制卡：用完整白话和全名写，不用单字简称或台账缩写；确认通过后保留作记录 -->
+<!-- 章节控制卡（场面设计）：格式见 references/chapter-template.md；用完整白话和全名；自写部分不超过2000字（作者原话放引用块不算），只写处境和发生了什么，不写推理 -->
 ## 本章控制卡
 
-- 本章时间范围：
-- 场面简报：
-- 已定目标：
-- 物件与动作：
-- 施压与阻力：
-- 选择与代价（暂拟路径）：
-- 落点：
+- 本章时间范围：待填
+- 今天的危：待填
+- 篇幅重心：待填
+- 人物画面：待填
+
+### 作者已定
+
+- 待填
+
+### 规划提议
+
+- 无
 
 ### 逐幕安排
 
-| 幕次 | 时段与地点 | 幕初状态 | 本幕依次发生的事 | 知情变化与触发点 | 幕末状态 |
-|---|---|---|---|---|---|
-| 1 | 待填 | 待填 | 待填 | 待填 | 待填 |
+#### 第1幕 待填
+
+- 各方处境：待填
+- 必须发生的事：待填
 
 ---
 
@@ -1601,13 +1614,12 @@ def cmd_ready_chapter(args):
             return _print_review_errors(errors)
         if chapter["fm"].get("status") not in ("draft", "待审核"):
             raise ValueError("ready-chapter 仅用于未确认草稿，不能把已确认章节降级")
-        # 新交付按当前控制卡检查，旧章不追溯改状态。
-        brief_error = control_card_brief_error(chapter["body"])
-        if brief_error:
-            raise ValueError(f"第 {args.chapter} 章控制卡不合格：{brief_error}")
-        act_error = control_card_act_plan_error(chapter["body"]) or control_card_length_error(chapter["body"])
+        act_error = control_card_act_plan_error(chapter["body"], args.chapter)
         if act_error:
             raise ValueError(f"第 {args.chapter} 章控制卡不合格：{act_error}")
+        length_note = _chapter_length_note(chapter)
+        if length_note:
+            print(f"[提示] 第 {args.chapter} 章{length_note}", file=sys.stderr)
         register_error = _light_register_gate_error(chapter, _review_prose(chapter))
         if register_error:
             print(register_error, file=sys.stderr)
@@ -1771,8 +1783,16 @@ def _is_quality_rules_path(path):
     return (ROOT / path).resolve() == QUALITY_RULES.resolve()
 
 
-def control_card_act_plan_error(body):
-    """只核验逐幕表结构；不判断正文的时序或人物知情是否正确。"""
+ACT_HEADING_RE = re.compile(r"^####[ \t]*第[ \t]*(\d+)[ \t]*幕[ \t]*(.*)$", re.MULTILINE)
+
+
+def control_card_act_plan_error(body, chapter=None):
+    """核验控制卡结构；不判断设计好坏或正文知情是否正确。
+
+    第 limits.gates_from 章起另查自写字数、人物心思和单章幕数（见 _card_gate_error）。
+    新格式每幕一个「#### 第N幕 时段与地点」小节，下写「各方处境」「必须发生的事」；
+    第 limits.card_format_from 章起必须用新格式。更早的章节仍认旧的六栏逐幕表。
+    """
     visible_body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
     if "<!--" in visible_body or "-->" in visible_body:
         return "控制卡的 HTML 注释未闭合或格式损坏；先修复可见计划"
@@ -1787,6 +1807,12 @@ def control_card_act_plan_error(body):
         return "「本章时间范围」缺失、为空或仍是占位"
     section = card[headings[0].end():]
     section = re.split(r"^#{1,3}\s+", section, maxsplit=1, flags=re.MULTILINE)[0]
+    if ACT_HEADING_RE.search(section):
+        return _scene_design_error(card, section) or _card_gate_error(card, chapter)
+    start = LIMIT_CONFIG.get("card_format_from") or 0
+    if start and isinstance(chapter, int) and chapter >= start:
+        return (f"第 {start} 章起逐幕安排用场面设计格式：每幕一个「#### 第N幕 时段与地点」小节，"
+                "下写「各方处境」和「必须发生的事」（见 references/chapter-template.md）")
     lines = []
     for line in section.splitlines():
         stripped = line.strip()
@@ -1812,6 +1838,90 @@ def control_card_act_plan_error(body):
     return None
 
 
+def _scene_design_error(card, section):
+    """场面设计格式：篇幅重心、作者已定、每幕的时段地点与两项内容都要填。"""
+    focus = re.search(r"^\s*-\s*篇幅重心[：:]([^\n]*)$", card, re.MULTILINE)
+    if not focus or _plan_cell_is_placeholder(focus.group(1)):
+        return "「篇幅重心」缺失、为空或仍是占位：写明哪一场是重场、哪些是过场"
+    decided = re.search(r"^###\s+作者已定\s*$(.*?)(?=^#{1,3}\s+|\Z)", card, re.MULTILINE | re.DOTALL)
+    items = re.findall(r"^\s*-\s*(.+)$", decided.group(1), re.MULTILINE) if decided else []
+    if not items or all(_plan_cell_is_placeholder(item) for item in items):
+        return "缺少「作者已定」：把作者自己的原话和主意一条一句写进去；没有就写“无”"
+    acts = list(ACT_HEADING_RE.finditer(section))
+    for index, act in enumerate(acts):
+        number = index + 1
+        if int(act.group(1)) != number:
+            return f"幕次必须从 1 连续递增；第 {number} 个小节应为「第{number}幕」"
+        if _plan_cell_is_placeholder(act.group(2)):
+            return f"第 {number} 幕的标题要写时段与地点"
+        end = acts[index + 1].start() if index + 1 < len(acts) else len(section)
+        block = section[act.end():end]
+        for field in ("各方处境", "必须发生的事"):
+            match = re.search(rf"^\s*-\s*{field}[：:]([^\n]*)$", block, re.MULTILINE)
+            if not match or _plan_cell_is_placeholder(match.group(1)):
+                return f"第 {number} 幕的「{field}」缺失、为空或仍是占位"
+    return None
+
+
+# 卡里出现这些词，多半是在替人物讲心思或讲因果；原因放 plot/logic/，写手不读。
+CARD_THOUGHT_WORDS = ("心里", "心中", "心头", "心想", "暗想", "暗自", "觉得", "盘算", "隐隐", "寻思", "琢磨", "念头", "因为", "所以")
+# 写作包里不给写手的控制卡字段：留给规划和逻辑核对。
+WRITER_HIDDEN_CARD_FIELDS = ("各方处境", "篇幅重心")
+
+
+def _card_own_text(card):
+    """控制卡里规划会话自写的部分：去掉注释、代码、引用块（作者原话原样给，不算）。"""
+    text = re.sub(r"<!--.*?-->", "", card, flags=re.DOTALL)
+    text = re.sub(r"```.*?```", "", text, flags=re.DOTALL)
+    text = re.sub(r"`[^`\n]*`", "", text)
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith(">"))
+
+
+def _card_gate_error(card, chapter):
+    """第 gates_from 章起：自写部分不超过 card_own_cjk 个汉字；不写人物心思和因果；可选单章幕数上限。"""
+    start = LIMIT_CONFIG.get("gates_from") or 0
+    if not start or not isinstance(chapter, int) or chapter < start:
+        return None
+    own = _card_own_text(card)
+    errors = []
+    limit = LIMIT_CONFIG.get("card_own_cjk") or 0
+    size = len(HANZI_RE.findall(own))
+    if limit and size > limit:
+        errors.append(f"控制卡自写部分 {size} 字，超过上限 {limit}（作者原话放引用块不算）；"
+                      "先删景物、站位、分镜和台词，只留作者定死的事和收在哪个画面")
+    hits = []
+    for line in own.splitlines():
+        for word in CARD_THOUGHT_WORDS:
+            at = line.find(word)
+            if at >= 0:
+                hits.append(f"「{line[max(0, at - 8):at + len(word) + 8].strip(' -')}」")
+                break
+    if hits:
+        more = f"等 {len(hits)} 处" if len(hits) > 3 else ""
+        errors.append(f"控制卡写了人物心思或因果：{'、'.join(hits[:3])}{more}；"
+                      f"人物为什么这样做放 plot/logic/{chapter:04d}.md，写手不读")
+    acts_max = LIMIT_CONFIG.get("acts_max") or 0
+    acts_from = LIMIT_CONFIG.get("acts_max_from") or 0
+    if acts_max and acts_from and chapter >= acts_from:
+        acts = len(re.findall(r"^####\s*第\d+幕", card, re.MULTILINE))
+        if acts > acts_max:
+            errors.append(f"控制卡有 {acts} 幕，一章最多 {acts_max} 幕；多的拆成下一章")
+    return "；".join(errors) or None
+
+
+def _chapter_length_note(chapter):
+    """第 gates_from 章起正文超过 chapter_max_chars 只提示，不拦交稿。"""
+    number = chapter["fm"].get("chapter")
+    start = LIMIT_CONFIG.get("gates_from") or 0
+    limit = LIMIT_CONFIG.get("chapter_max_chars") or 0
+    if not start or not limit or not isinstance(number, int) or number < start:
+        return None
+    size = count_prose_words(chapter["body"])
+    if size > limit:
+        return f"正文 {size} 字，超过 {limit} 字上下的篇幅；只删水，不为凑字数删肉（删完用 cut-check 核对没有加字）"
+    return None
+
+
 def _plan_cell_is_placeholder(value):
     compact = re.sub(r"[\s`*_]", "", re.sub(r"<!--.*?-->", "", value, flags=re.DOTALL))
     return (
@@ -1833,27 +1943,14 @@ def cmd_plan_check(args):
                 fm_status = fm.get("status")
         if len(matches) != 1:
             raise ValueError(f"第 {args.chapter} 章必须有且只有一份草稿，实际找到 {len(matches)} 份")
-        error = control_card_act_plan_error(matches[0])
-        if not error and fm_status != "已确认":
-            error = control_card_length_error(matches[0])
+        error = control_card_act_plan_error(matches[0], args.chapter if fm_status != "已确认" else None)
         if error:
             raise ValueError(f"第 {args.chapter} 章计划未就绪：{error}")
     except (OSError, ValueError) as exc:
         print(f"错误：{exc}", file=sys.stderr)
         return 1
-    print(f"第 {args.chapter} 章时间范围与逐幕表结构完整；正文时序与知情仍须按原文核对。")
+    print(f"第 {args.chapter} 章控制卡结构完整；具体设计好不好仍需人读。")
     return 0
-
-
-def control_card_brief_error(body):
-    """控制卡缺少或只有空壳「场面简报」时返回说明，否则返回 None。"""
-    card = _control_card_view(body)
-    match = re.search(r"场面简报[：:]\s*(.*)", card)
-    if not match:
-        return "控制卡没有「场面简报」；先用完整白话写清谁想要什么、双方的状态、谁会先作出选择、停在哪个画面"
-    if len(re.sub(r"\s", "", match.group(1))) < 12:
-        return "「场面简报」还是空的或只有一两个词；用三到五句完整白话写"
-    return None
 
 
 def _control_card_view(body):
@@ -1866,75 +1963,27 @@ def _control_card_view(body):
     return f"# 本章控制卡\n\n{card}\n" if card else ""
 
 
-# 写作视图只保留落笔需要的因果：场面简报、物件、时间范围和每幕转折。
-# 幕初／幕末状态、知情变化及其余规划栏目属于核对层，留给 plan 与审阅包；
-# 写手读到它们，正文就会复述知情边界、照抄台账缩写。
-CARD_WRITE_BULLETS = ("场面简报", "物件与动作", "本章时间范围")
-CARD_WRITE_COLUMNS = ("幕次", "时段与地点", "本幕依次发生的事")
-
-
 def _control_card_write_view(body):
+    """写手看的控制卡：去掉各方处境、篇幅重心，如配置了篇幅上限则附一句篇幅参考。"""
     card = _control_card_view(body)
     if not card:
         return ""
-    kept = ["# 本章控制卡（写作视图）", ""]
-    for match in re.finditer(r"^\s*-\s*([^：:\n]+)[：:].*$", card, re.MULTILINE):
-        if match.group(1).strip() in CARD_WRITE_BULLETS:
-            kept.append(match.group(0).strip())
-    heading = re.search(r"^###\s+逐幕安排\s*$", card, re.MULTILINE)
-    if heading:
-        section = re.split(r"^#{1,3}\s+", card[heading.end():], maxsplit=1, flags=re.MULTILINE)[0]
-        rows = [
-            [cell.strip() for cell in line.strip().strip("|").split("|")]
-            for line in section.splitlines() if line.strip().startswith("|")
-        ]
-        if rows and tuple(rows[0]) == ACT_PLAN_HEADERS:
-            indexes = [ACT_PLAN_HEADERS.index(col) for col in CARD_WRITE_COLUMNS]
-            kept.extend(["", "### 逐幕安排", ""])
-            for number, row in enumerate(rows):
-                if number == 1:
-                    kept.append("|" + "|".join(["---"] * len(indexes)) + "|")
-                elif len(row) == len(ACT_PLAN_HEADERS):
-                    kept.append("| " + " | ".join(row[i] for i in indexes) + " |")
-    return "\n".join(kept).strip() + "\n"
-
-
-def _target_chapter_length():
-    path = ROOT / "story.md"
-    if not path.exists():
-        return 0
-    fm, _, _ = read_doc(path)
-    try:
-        return int(fm.get("target-chapter-length") or 0)
-    except (TypeError, ValueError):
-        return 0
-
-
-def control_card_length_error(body):
-    """控制卡篇幅门槛：逐幕表单格与写作视图总长。只核长度，不判断内容。"""
-    limit = LIMIT_CONFIG.get("act_cell_chars", 120)
-    card = _control_card_view(body)
-    heading = re.search(r"^###\s+逐幕安排\s*$", card, re.MULTILINE)
-    if heading:
-        section = re.split(r"^#{1,3}\s+", card[heading.end():], maxsplit=1, flags=re.MULTILINE)[0]
-        rows = [
-            [cell.strip() for cell in line.strip().strip("|").split("|")]
-            for line in section.splitlines() if line.strip().startswith("|")
-        ]
-        for number, row in enumerate(rows[2:], start=1):
-            for header, cell in zip(ACT_PLAN_HEADERS[1:], row[1:]):
-                size = len(re.sub(r"\s", "", cell))
-                if size > limit:
-                    return (f"「逐幕安排」第 {number} 幕的「{header}」{size} 字，超过 {limit} 字；"
-                            "只写谁作出什么选择、局面因此怎样变，动作细节和台词留给正文")
-    target = _target_chapter_length()
-    ratio = LIMIT_CONFIG.get("card_write_view_ratio", 0.25)
-    if target and ratio:
-        size = len(re.sub(r"\s", "", _control_card_write_view(body)))
-        if size > target * ratio:
-            return (f"控制卡写作视图 {size} 字，超过目标单章字数 {target} 的 {int(ratio * 100)}%；"
-                    "压缩场面简报与每幕转折，细节留给正文")
-    return None
+    field = re.compile(rf"^(\s*)-\s*(?:{'|'.join(WRITER_HIDDEN_CARD_FIELDS)})[：:]")
+    limit = LIMIT_CONFIG.get("chapter_max_chars") or 0
+    kept, skip_indent = [], None
+    for line in card.splitlines():
+        if skip_indent is not None:
+            if line.strip() and len(line) - len(line.lstrip()) > skip_indent:
+                continue
+            skip_indent = None
+        match = field.match(line)
+        if match:
+            skip_indent = len(match.group(1))
+            if limit and line.lstrip().startswith("- 篇幅重心"):
+                kept.append(f"{match.group(1)}- 篇幅：全章 {limit} 字上下")
+            continue
+        kept.append(line)
+    return "\n".join(kept) + "\n"
 
 
 def _extract_direction(text):
@@ -2093,14 +2142,12 @@ def _character_hot_profile(path, cutoff):
 def _character_write_profile(path):
     """生成正文开写用的正向人物卡。
 
-    这里只提供身份、性格、欲望和声口。能力禁区、知情禁区、逐章关系史
-    与审阅结论留给成稿后的 review 包，避免人物一出场便替设定自证。
+    不带「目标与动机」：反派或暗线人物那一节常含后续剧情，写手看了容易写出上帝视角；
+    这一章各人要什么放在规划侧与控制卡。档案头只留名字与别称。
     """
     text = path.read_text(encoding="utf-8")
     raw_fm, body = split_frontmatter(text)
-    wanted = (
-        "身份与外貌", "身份与经历", "身份", "外貌", "性格", "目标与动机", "说话方式",
-    )
+    wanted = ("身份与外貌", "身份与经历", "身份", "外貌", "性格", "说话方式")
     parts = []
     for heading in wanted:
         section = _extract_section(body, heading)
@@ -2108,8 +2155,11 @@ def _character_write_profile(path):
             parts.extend([f"## {heading}", *section, ""])
     if not parts:
         parts = body.splitlines()[:24]
-    frontmatter = f"---\n{raw_fm}---\n\n" if raw_fm else ""
-    return frontmatter + "\n".join(parts).strip() + "\n"
+    fm, _, _ = read_doc(path)
+    names = [str(fm.get("name") or path.stem)]
+    names.extend(str(x) for x in (fm.get("aliases") or []) if x)
+    head = f"名字：{'、'.join(names)}\n\n"
+    return head + "\n".join(parts).strip() + "\n"
 
 
 def _worldbuilding_write_view(path):
@@ -2296,14 +2346,28 @@ def _matching_files(directory, terms):
     return matches
 
 
-def _matching_table(path, terms, label, key_only=False):
+def _due_in_chapter(text, chapter):
+    """“下一核验”写到本章（第N章，或第a～b章这类区间含N）就算到期。"""
+    if not chapter:
+        return False
+    for m in re.finditer(r"第(\d+)(?:\s*[～~\-—至到]\s*(\d+))?章", str(text or "")):
+        start = int(m.group(1))
+        end = int(m.group(2)) if m.group(2) else start
+        if start <= chapter <= end:
+            return True
+    return False
+
+
+def _matching_table(path, terms, label, key_only=False, due_chapter=None):
     headers, rows = _parse_markdown_table(path)
     if not headers:
         return None
+    due_idx = headers.index("下一核验") if due_chapter and "下一核验" in headers else None
     selected = [
         dict(zip(headers, row))
         for row in rows
         if any(term and term in (row[0] if key_only else " ".join(row)) for term in terms)
+        or (due_idx is not None and due_idx < len(row) and _due_in_chapter(row[due_idx], due_chapter))
     ]
     if not selected:
         return None
@@ -2679,14 +2743,16 @@ def _render_context_package(task, chapter, focuses, candidates, targets, max_cha
         f"# 任务上下文：{task}{chapter_label}", "",
         f"- 辅助上下文：{used}/{max_chars} 字符",
         f"- 显式焦点：{', '.join(focuses) if focuses else '（无）'}", "",
-        "## 纳入清单", "",
     ]
-    for candidate in selected:
-        rel = candidate.path.relative_to(ROOT)
-        lines.append(f"- {candidate.priority} `{rel}` · {candidate.label} · {candidate.size}字符 · {candidate.reason}")
-    for candidate in targets:
-        rel = candidate.path.relative_to(ROOT)
-        lines.append(f"- {candidate.priority} `{rel}` · {candidate.label} · {candidate.size}字符（不计辅助预算） · {candidate.reason}")
+    if task != "write":
+        # 写作包不列纳入清单：那是给人看的目录，写手用不上。
+        lines.extend(["## 纳入清单", ""])
+        for candidate in selected:
+            rel = candidate.path.relative_to(ROOT)
+            lines.append(f"- {candidate.priority} `{rel}` · {candidate.label} · {candidate.size}字符 · {candidate.reason}")
+        for candidate in targets:
+            rel = candidate.path.relative_to(ROOT)
+            lines.append(f"- {candidate.priority} `{rel}` · {candidate.label} · {candidate.size}字符（不计辅助预算） · {candidate.reason}")
     if omitted:
         lines.extend(["", "## 因预算省略", ""])
         for candidate in omitted:
@@ -2781,10 +2847,8 @@ def build_context(task, chapter, focuses=None, includes=None, max_chars=None, vo
         if not target:
             raise ValueError(f"第 {chapter} 章没有控制卡；请先创建草稿并锁定逐幕计划，再生成写作包")
         _hydrate_chapter(target)
-        act_error = control_card_act_plan_error(target["body"])
-        # 篇幅门槛只管新写与未确认改稿；已确认旧章不追溯。
-        if not act_error and target["fm"].get("status") != "已确认":
-            act_error = control_card_length_error(target["body"])
+        act_error = control_card_act_plan_error(
+            target["body"], chapter if target["fm"].get("status") != "已确认" else None)
         if act_error:
             raise ValueError(f"第 {chapter} 章不可开写：{act_error}")
 
@@ -2806,6 +2870,7 @@ def build_context(task, chapter, focuses=None, includes=None, max_chars=None, vo
     }
     terms = set(active_focuses)
     character_terms = set()
+    present_terms = set()
     object_terms = set()
     location_terms = set()
     mention_terms = set()
@@ -2841,6 +2906,7 @@ def build_context(task, chapter, focuses=None, includes=None, max_chars=None, vo
             if x
         }
         character_terms.update(characters)
+        present_terms.update(characters)
         object_terms.update(objects)
         mention_terms.update(mentions)
         clue_terms.update(clues)
@@ -2869,29 +2935,36 @@ def build_context(task, chapter, focuses=None, includes=None, max_chars=None, vo
         # mentions 多为“本章顺带提到的人”，不能因此把人物旧史和卷级归档
         # 自动装回热上下文。需要追溯某人的旧关系时，用 --focus 明确召回。
         archive_terms.update(object_terms | clue_terms)
-    elif task in ("plan", "write"):
+    if task in ("plan", "write") and not (target and target["fm"].get("characters")):
+        # 草稿里只有控制卡时，本章人物要等交稿才填进 frontmatter；这时承接上章
+        # 出场人物，写作包才有人物档案和当前状态。上章没出场、本章回来的人，
+        # 规划时写进本章 frontmatter 的 mentions。不扫控制卡点名，避免机构名或器物名误召人物。
         previous = _chapter_by_number(chapters, chapter - 1)
         if previous:
-            fm = previous["fm"]
             # 下一章的人物关系不能只靠上章摘要猜。默认召回热档，
             # 但不因此召回旧卷逐章史。
-            absorb_frontmatter(fm, include_profiles=True)
+            absorb_frontmatter(previous["fm"], include_profiles=True)
             archive_terms.update(object_terms | clue_terms)
     add_profiles(active_focuses)
     terms.discard("")
     archive_terms.discard("")
 
-    story_label = "故事核心" if task == "write" else "故事硬约束"
-    candidates = [ContextCandidate("P0", story_label, ROOT / "story.md", _story_core(task), "所有任务必读")]
+    # 写作包不带故事核心：一句话简介、核心冲突、平台节奏写手每章都用不上，
+    # 写法看写作标准，这一章要什么看控制卡。
+    candidates = [] if task == "write" else [
+        ContextCandidate("P0", "故事硬约束", ROOT / "story.md", _story_core(task), "所有任务必读")
+    ]
     naming = _naming_rules_excerpt() if task in ("plan", "write", "revise") else ""
     if naming:
         candidates.append(ContextCandidate(
             "P0", "命名规范", NAMING_PATH, naming, "新起人名、地名前必读；临场起名最容易越界",
         ))
-    candidates.append(ContextCandidate(
-        "P0", "故事时间线", TIMELINE_PATH, TIMELINE_PATH.read_text(encoding="utf-8"),
-        "日期、行动与消息时钟必读；规划和作者侧排程不自动增加人物知情",
-    ))
+    if task != "write":
+        # 写作包不载时间线：本章时间范围写在控制卡里。
+        candidates.append(ContextCandidate(
+            "P0", "故事时间线", TIMELINE_PATH, TIMELINE_PATH.read_text(encoding="utf-8"),
+            "日期、行动与消息时钟必读；规划和作者侧排程不自动增加人物知情",
+        ))
     if direction_focus_paths:
         names = "、".join(sorted(path.stem for path in direction_focus_paths))
         candidates.append(ContextCandidate(
@@ -2906,8 +2979,11 @@ def build_context(task, chapter, focuses=None, includes=None, max_chars=None, vo
         state = STATE_PATH.read_text(encoding="utf-8")
         state_reason = "新章规划需要完整的当前快照与知情边界"
     else:
+        # 写作包的人物行只留本章（或承接上章）真正在场／被点名的人；单元卡里
+        # 点过名的人不算，否则不出场的人也会整行塞给写手。
+        state_people = present_terms if task == "write" else character_terms
         state = _state_extract(
-            character_terms | mention_terms | set(active_focuses),
+            state_people | mention_terms | set(active_focuses),
             object_terms | set(active_focuses),
             character_terms | object_terms | clue_terms | set(active_focuses),
             include_all_knowledge=task in ("revise", "review"),
@@ -2948,7 +3024,7 @@ def build_context(task, chapter, focuses=None, includes=None, max_chars=None, vo
                 "P2", f"现场记录：第{chapter - 1}章", SCENE_LOG_PATH, scene_log,
                 "上章旁听者与执行账；预算允许时补充",
             ))
-    relationship_cards = _relationship_extract(profile_order, chapter, chars, write_view=task == "write")
+    relationship_cards = _relationship_extract(profile_order, chapter, chars) if task != "write" else ""
     if relationship_cards:
         candidates.append(ContextCandidate(
             "P0", "关系声口卡", RELATIONSHIPS_PATH, relationship_cards,
@@ -2960,7 +3036,9 @@ def build_context(task, chapter, focuses=None, includes=None, max_chars=None, vo
     ledger_focus_terms = {term for term in active_focuses if term not in all_chars}
     ledger_terms = clue_terms | object_terms | ledger_focus_terms
     for path, label in ((PROMISES_INDEX, "活跃伏笔"), (QUESTIONS_INDEX, "活跃悬念")):
-        part = _matching_table(path, ledger_terms, label)
+        # 写作包不带伏笔悬念表：要承接的已写进控制卡，表里的后续安排只会诱导剧透。
+        # 规划时“下一核验”写到本章的条目一律带上（短线到期）；长线只在关键词命中时带。
+        part = _matching_table(path, ledger_terms, label, due_chapter=chapter if task == "plan" else None) if task != "write" else ""
         if part:
             candidates.append(ContextCandidate("P0", label, path, part, "显式关键词/章节元数据命中"))
 
@@ -2970,11 +3048,11 @@ def build_context(task, chapter, focuses=None, includes=None, max_chars=None, vo
         targets.append(ContextCandidate("TARGET", "目标章节全文", target["path"], target["text"], "目标正文，不计辅助预算"))
     elif target and task in ("plan", "write"):
         _hydrate_chapter(target)
-        control_card = _control_card_write_view(target["body"]) if task == "write" else _control_card_view(target["body"])
+        control_card = (_control_card_write_view if task == "write" else _control_card_view)(target["body"])
         if control_card:
             candidates.append(ContextCandidate(
-                "P0", "目标章正向控制卡" if task == "write" else "目标章控制卡", target["path"], control_card,
-                "开写只载写作视图（场面简报、物件、每幕转折）；知情与状态栏留在核对层"
+                "P0", "目标章控制卡", target["path"], control_card,
+                "写手看的卡：作者已定、规划提议、人物画面、每幕必须发生的事和篇幅；各方处境、篇幅重心留给规划"
                 if task == "write" else "已有计划完整原样载入，供继续讨论与锁定",
                 order=2 if task == "write" else 0,
             ))
@@ -2996,7 +3074,18 @@ def build_context(task, chapter, focuses=None, includes=None, max_chars=None, vo
     # 作品级规则体系（能力代价、门规、守则机制等）每章都可能生效，不能只靠
     # 地点或关键词命中。systems 下标记 context-scope: core 的设定常驻各章任务包。
     core_systems = _core_system_files()
+    card_text = ""
+    if task == "write" and target:
+        _hydrate_chapter(target)
+        card_text = _control_card_view(target["body"]) or ""
     for path in core_systems:
+        if task == "write":
+            # 写作包里的常驻设定按控制卡点到的关键词载入（设定文件 frontmatter 的
+            # triggers）；没写 triggers 的照旧常驻。
+            sys_fm, _, _ = read_doc(path)
+            triggers = [str(t) for t in (sys_fm.get("triggers") or []) if t]
+            if triggers and not any(t in card_text for t in triggers):
+                continue
         candidates.append(ContextCandidate(
             "P0", f"设定：{path.stem}", path, path.read_text(encoding="utf-8"),
             "常驻规则体系（context-scope: core）",
@@ -3077,7 +3166,7 @@ def build_context(task, chapter, focuses=None, includes=None, max_chars=None, vo
                 "P0", "角色调度候选", CHARACTER_PIPELINE_PATH, pipeline,
                 "仅保留已点名或触发命中的候选行，不作强制待办",
             ))
-    recent = _recent_summaries(chapters, chapter)
+    recent = _recent_summaries(chapters, chapter) if task != "write" else ""
     if recent:
         candidates.append(ContextCandidate("P1", "最近两章摘要", CHAPTERS_INDEX_PATH, recent, "直接承接与发动机检查"))
     ending = _recent_ending(chapters, chapter)
@@ -3106,11 +3195,11 @@ def build_context(task, chapter, focuses=None, includes=None, max_chars=None, vo
                     "P2", f"人物：{path.stem}", path, hot,
                     "仅在当前卷纲远期节点点名；预算允许时补充",
                 ))
-    for path in _matching_files(WORLDBUILDING_DIR, terms):
+    for path in (_matching_files(WORLDBUILDING_DIR, terms) if task != "write" else []):
         if path in core_systems:
             continue
         candidates.append(ContextCandidate("P2", f"设定：{path.stem}", path, path.read_text(encoding="utf-8"), "地点/设定关键词命中"))
-    for path in (CONTINUITY_ARCHIVE, PROMISES_ARCHIVE, QUESTIONS_ARCHIVE):
+    for path in ((CONTINUITY_ARCHIVE, PROMISES_ARCHIVE, QUESTIONS_ARCHIVE) if task != "write" else ()):
         if path == CONTINUITY_ARCHIVE:
             part = _matching_history(archive_terms) if path.exists() else None
         else:
@@ -3222,10 +3311,9 @@ def _missing_required_chapter_materials(task, chapter, fm, selected):
             _hydrate_chapter(target)
             card = _control_card_write_view(target["body"]) if task == "write" else _control_card_view(target["body"])
             if card:
-                label = "目标章正向控制卡" if task == "write" else "目标章控制卡"
-                cards = [candidate for candidate in selected if candidate.label == label]
+                cards = [candidate for candidate in selected if candidate.label == "目标章控制卡"]
                 if not (len(cards) == 1 and cards[0].priority == "P0" and cards[0].content == card):
-                    missing.append("完整逐幕控制卡" if task == "write" else "完整目标章控制卡")
+                    missing.append("完整目标章控制卡")
     return missing
 
 
@@ -3463,7 +3551,7 @@ def cmd_context_audit(args):
                 )
             ]
             has_state = any(candidate.label == "当前状态" for candidate in selected)
-            has_timeline = _full_timeline_loaded(selected)
+            has_timeline = True  # 写作包不载时间线，本章时间范围在控制卡里
             missing_materials = _missing_required_chapter_materials("write", max_chapter, latest["fm"], selected)
             has_quality_rules = sum(
                 _is_quality_rules_path(candidate.path) and candidate.merge_into_quality_rules
@@ -3783,11 +3871,6 @@ def _skeleton_lint(chapters):
     if VOICE_SAMPLES_PATH.exists():
         _, errors = _voice_sample_excerpts(chapters)
         problems.extend(f"[声口样本失效] {error}" for error in errors)
-    for chapter in chapters:
-        if chapter["fm"].get("status") == "draft":
-            error = control_card_brief_error(chapter["body"] or "")
-            if error:
-                warnings.append(f"[控制卡缺场面简报] {chapter['path'].relative_to(ROOT)}：{error}")
     return problems, warnings
 
 

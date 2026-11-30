@@ -84,7 +84,7 @@ class SkeletonGuardTests(unittest.TestCase):
     def test_write_tail_order_is_ending_then_card_then_standard(self):
         self.voice_file()
         output, _, _ = self.story.build_context("write", 2)
-        self.assertEqual(self.labels(output)[-3:], ["上章结尾原文", "目标章正向控制卡", "写作标准"])
+        self.assertEqual(self.labels(output)[-3:], ["上章结尾原文", "目标章控制卡", "写作标准"])
 
     def test_configured_sample_that_cannot_fit_fails_instead_of_returning_only_intro(self):
         self.voice_file()

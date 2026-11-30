@@ -294,7 +294,7 @@ class EmptyScaffoldTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("只有 references/style-guide.md 一个事实源", result.stdout)
+        self.assertIn("写法只有 references/style-guide.md（写作标准）一份", result.stdout)
         self.assertIn("章节正文只能串行生成", result.stdout)
 
     def test_audience_audit_accepts_explicit_terms(self):

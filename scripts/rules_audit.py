@@ -38,9 +38,13 @@ RULE_ENTRYPOINTS = (
 )
 # 防劣化：这些正向要求一旦被删，模型会退回“人人讲理、给台账写正文”的默认倾向。
 REQUIRED_PHRASES = (
-    (ROOT / "references/chapter-template.md", "场面简报", "控制卡缺场面简报"),
     (ROOT / "references/chapter-template.md", "本章时间范围", "控制卡缺时间范围"),
-    (ROOT / "references/chapter-template.md", "### 逐幕安排", "控制卡缺逐幕表"),
+    (ROOT / "references/chapter-template.md", "篇幅重心", "控制卡缺篇幅重心"),
+    (ROOT / "references/chapter-template.md", "### 作者已定", "控制卡缺作者已定"),
+    (ROOT / "references/chapter-template.md", "### 规划提议", "控制卡缺规划提议"),
+    (ROOT / "references/chapter-template.md", "### 逐幕安排", "控制卡缺逐幕安排"),
+    (ROOT / "references/chapter-template.md", "各方处境", "逐幕缺各方处境"),
+    (ROOT / "references/chapter-template.md", "必须发生的事", "逐幕缺必须发生的事"),
     (CHAPTER_WRITING_SKILL, "plan-check", "锁卡后未核验计划结构"),
     (ROOT / ".cursor/skills/revision-continuity/SKILL.md", "plan-check", "改稿未核验计划结构"),
     (ROOT / "references/chapter-review-workflow.md", "language-only", "交稿缺独立语言轮"),
@@ -114,40 +118,30 @@ def author_preference_errors() -> list[str]:
     return errors
 
 
-def latest_chapter() -> int | None:
+# 写作包里不该出现的台账：要承接的已写进控制卡，其余只会诱导剧透或堆砌。
+WRITE_PACK_FORBIDDEN_BLOCKS = ("故事时间线", "关系声口卡", "活跃伏笔", "活跃悬念", "最近两章摘要", "声口样本")
+# 写作包里不给写手的控制卡字段，跟 story.py 的 WRITER_HIDDEN_CARD_FIELDS 一致。
+WRITER_HIDDEN_FIELD = re.compile(r"^(\s*)-\s*(?:各方处境|篇幅重心)[：:]", re.MULTILINE)
+
+
+def ready_chapter() -> int | None:
+    """最新一章控制卡结构齐全的章号；规划中的空卡不拿来审计写作包。"""
     numbers = []
     for path in (ROOT / "chapters" / "drafts").glob("*/*.md"):
         match = re.match(r"(\d{4})-", path.name)
         if match:
             numbers.append(int(match.group(1)))
-    return max(numbers) if numbers else None
+    for number in sorted(numbers, reverse=True):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "story.py"), "plan-check", str(number)],
+            cwd=ROOT, capture_output=True, text=True,
+        )
+        if result.returncode == 0:
+            return number
+    return None
 
 
-ACT_HEADERS = ("幕次", "时段与地点", "幕初状态", "本幕依次发生的事", "知情变化与触发点", "幕末状态")
-WRITE_COLUMNS = (0, 1, 3)
-
-
-def write_view_complete(card: str, rendered: str) -> bool:
-    """写作视图必须保留每一幕的时段地点与转折，并且不带核对层栏目。"""
-    rows = [
-        [cell.strip() for cell in line.strip().strip("|").split("|")]
-        for line in card.splitlines() if line.strip().startswith("|")
-    ]
-    if len(rows) < 3 or tuple(rows[0]) != ACT_HEADERS:
-        return False
-    if "| 幕次 | 时段与地点 | 本幕依次发生的事 |" not in rendered or "幕初状态" in rendered:
-        return False
-    for row in rows[2:]:
-        if len(row) != len(ACT_HEADERS):
-            return False
-        if "| " + " | ".join(row[i] for i in WRITE_COLUMNS) + " |" not in rendered:
-            return False
-    brief = re.search(r"^\s*-\s*场面简报[：:].*$", card, re.MULTILINE)
-    return not brief or brief.group(0).strip() in rendered
-
-
-def chapter_card_source(chapter: int):
-    """读取唯一控制卡原文，供检查实际渲染正文区块。"""
+def chapter_card(chapter: int) -> str | None:
     paths = list((ROOT / "chapters" / "drafts").glob(f"*/{chapter:04d}-*.md"))
     if len(paths) != 1:
         return None
@@ -155,17 +149,7 @@ def chapter_card_source(chapter: int):
     marker = "## 本章控制卡"
     if marker not in source:
         return None
-    card = source.split(marker, 1)[1].split("\n---\n", 1)[0].strip()
-    return paths[0], card
-
-
-def legacy_write_card(chapter: int) -> bool:
-    """仅识别真实旧控制卡；write 的任何其他失败仍为审计错误。"""
-    source = chapter_card_source(chapter)
-    if source is None:
-        return False
-    _, card = source
-    return not re.search(r"^###\s+逐幕安排\s*$", card, re.MULTILINE)
+    return source.split(marker, 1)[1].split("\n---\n", 1)[0].strip()
 
 
 def context_file_handoff_errors(path: Path) -> list[str]:
@@ -197,20 +181,10 @@ def check_context(task: str, chapter: int, includes=()) -> list[str]:
     for path in includes:
         command.extend(["--include", str(path)])
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
-    errors = []
-    context_label = f"{task}（显式纳入规范）" if includes else task
-    if task == "write" and legacy_write_card(chapter):
-        expected = (
-            f"错误：第 {chapter} 章不可开写：控制卡缺少「逐幕安排」；"
-            "先锁定逐幕计划，再生成写作包"
-        )
-        if result.returncode == 2 and result.stderr.strip() == expected and not result.stdout.strip():
-            return []
-        errors.append(f"{context_label} 旧控制卡缺逐幕安排，应明确拒绝开写；实际未按该原因拒绝")
-        return errors
+    context_label = f"{task}（显式纳入写作标准）" if includes else task
     if result.returncode:
-        errors.append(f"{context_label} 上下文生成失败：{result.stderr.strip() or result.stdout.strip()}")
-        return errors
+        return [f"{context_label} 上下文生成失败：{result.stderr.strip() or result.stdout.strip()}"]
+    errors = []
     # 只统计实际渲染的来源，不能靠标签，也不能把「因预算省略」清单算作已载入。
     count = sum(
         (ROOT / path).resolve() == QUALITY_RULES.resolve()
@@ -225,24 +199,30 @@ def check_context(task: str, chapter: int, includes=()) -> list[str]:
     if task in ("write", "revise") and blocks[-1:] != ["写作标准"]:
         errors.append(f"{context_label} 包末必须是「写作标准」，实际为：{blocks[-1] if blocks else '（无）'}")
     if task == "write":
-        source = chapter_card_source(chapter)
-        rendered_cards = list(re.finditer(
-            r"^# \[P0\] 目标章正向控制卡\n\n来源：`([^`]+)`；原因：[^\n]*\n\n(.*?)(?=\n\n---\n\n# \[(?:P\d|TARGET)\] |\Z)",
+        card = chapter_card(chapter)
+        rendered = re.search(
+            r"^# \[P0\] 目标章控制卡\n\n来源：`[^`]+`；原因：[^\n]*\n\n(.*?)(?=\n\n---\n\n# \[|\Z)",
             result.stdout, re.MULTILINE | re.DOTALL,
-        ))
-        rendered = rendered_cards[0] if len(rendered_cards) == 1 else None
-        if not source or not rendered or (ROOT / rendered.group(1)).resolve() != source[0].resolve() or not write_view_complete(source[1], rendered.group(2)):
-            errors.append("write 上下文未在实际 P0 正文区块载入完整的逐幕控制卡写作视图")
-        if "· 当前 arc：" in result.stdout:
-            errors.append("write 上下文不应载入整份卷纲")
-        for boundary_material in (
-            "## 禁忌/边界", "| 不得越界 |", "| 不得写成 |",
-            "## 能力与硬边界", "## 记录边界", "冲突与禁止捷径",
-        ):
-            if boundary_material in result.stdout:
-                errors.append(f"write 上下文提前载入边界答辩素材：{boundary_material}")
-        if "现场记录：" in result.stdout:
-            errors.append("write 上下文不应载入逐章现场记录")
+        )
+        shown = rendered.group(1) if rendered else ""
+        kept, skip_indent = [], None
+        for line in (card or "").splitlines():
+            if skip_indent is not None:
+                if line.strip() and len(line) - len(line.lstrip()) > skip_indent:
+                    continue
+                skip_indent = None
+            match = WRITER_HIDDEN_FIELD.match(line)
+            if match:
+                skip_indent = len(match.group(1))
+            elif line.strip():
+                kept.append(line)
+        if not card or not rendered or any(line not in shown for line in kept):
+            errors.append("write 上下文没有原样载入控制卡（各方处境、篇幅重心除外）")
+        if WRITER_HIDDEN_FIELD.search(shown):
+            errors.append("write 上下文不应载入控制卡的「各方处境」「篇幅重心」")
+        for block in blocks:
+            if block in WRITE_PACK_FORBIDDEN_BLOCKS or block.startswith(("当前 arc：", "现场记录：", "规划推理链")):
+                errors.append(f"write 上下文不应载入「{block}」")
     if "审阅专项：" in result.stdout:
         errors.append(f"{task} 上下文仍载入已废弃的审阅专项")
     return errors
@@ -332,7 +312,7 @@ def main() -> int:
 
     errors.extend(author_preference_errors())
 
-    chapter = latest_chapter()
+    chapter = ready_chapter()
     if chapter is not None:
         for task in ("write", "revise", "review"):
             errors.extend(check_context(task, chapter))
@@ -347,18 +327,13 @@ def main() -> int:
         return 1
 
     print("规则审计通过：")
-    print("- 正文质量只有 references/style-guide.md 一个事实源")
-    print("- write 只载正向开写视图；write/revise 包末为可选「声口样本」接「落笔前自检」，revise/review 载入完整冷读规范")
-    print("- 章节正文只能串行生成，并行仅限落笔前的关键角色立场推演")
+    print("- 写法只有 references/style-guide.md（写作标准）一份，篇幅在上限内；别处只引用、不复制")
+    print("- 章节正文只能串行生成")
     print("- 旧规则文件与引用均已清除")
-    print("- 本地 Markdown 链接有效")
+    print("- 本地 Markdown 链接有效；story.md「基调与文风」只指向写作标准")
     print("- 规划、写章、改稿、写手与事实核对均用 --out 文件交接并引用完整读取协议")
-    print("- 控制卡结构与独立审阅入口均在位；作品偏好由作者配置")
     if chapter is not None:
-        if legacy_write_card(chapter):
-            print(f"- 第{chapter}章旧控制卡缺逐幕安排，write 默认与显式纳入均明确拒绝；revise/review 仍可读取，plan 显式纳入全文")
-        else:
-            print(f"- 第{chapter}章 write/revise/review 默认及重复显式纳入均只载入一次质量规范（落笔前自检尾块不重复计数）；plan 显式纳入全文")
+        print(f"- 第{chapter}章：write/revise/review 各载入一次写作标准，写包和改包以它收尾；write 载入控制卡（各方处境、篇幅重心留给规划），不带时间线和台账")
     return 0
 
 

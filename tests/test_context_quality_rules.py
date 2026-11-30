@@ -102,6 +102,39 @@ class ContextQualityRulesTests(unittest.TestCase):
             with self.subTest(task=task):
                 self.assert_quality_view(task, *self.build(task), "P0")
 
+    def test_write_pack_is_slim_and_filters_triggered_core_systems(self):
+        self.write("worldbuilding/systems/特殊能力.md", (
+            "---\nname: 特殊能力\ncontext-scope: core\ntriggers: [残影]\n---\n\n残影规则标记。\n"
+        ))
+        self.write("worldbuilding/systems/常驻规矩.md", (
+            "---\nname: 常驻规矩\ncontext-scope: core\n---\n\n门规标记。\n"
+        ))
+        self.write("characters/甲.md", (
+            "---\nname: 甲\nrole: 主角\n---\n\n## 身份\n\n测试人物。\n\n## 目标与动机\n\n暗中密谋标记。\n"
+        ))
+        output, _, _ = self.build("write")
+        self.assertNotIn("## 纳入清单", output)
+        self.assertNotIn("测试故事。", output)
+        self.assertNotIn("残影规则标记", output)
+        self.assertIn("门规标记", output)
+        self.assertNotIn("暗中密谋标记", output)
+        plan, _, _ = self.build("plan")
+        self.assertIn("## 纳入清单", plan)
+        self.assertIn("残影规则标记", plan)
+
+    def test_plan_pulls_promises_due_this_chapter(self):
+        self.write("continuity/promises/_index.md", (
+            "| 伏笔 | 首次章节 | 最近推进 | 下一核验 | 标签 | 状态 |\n|---|---|---|---|---|---|\n"
+            "| 远处的旧账 | 0001 | 无 | 第9章 | 旧账 | 长线 |\n"
+            "| 到期的押金 | 0001 | 无 | 第1～3章 | 押金 | 待回收 |\n"
+        ))
+        plan, _, _ = self.build("plan")
+        self.assertIn("到期的押金", plan)
+        self.assertNotIn("远处的旧账", plan)
+        self.assertTrue(self.story._due_in_chapter("第40章退还；第42章河滩", 40))
+        self.assertTrue(self.story._due_in_chapter("第40～42章", 41))
+        self.assertFalse(self.story._due_in_chapter("第41章夜里", 40))
+
     def test_include_aliases_promote_one_stage_view_to_p0(self):
         includes_cases = (
             ["references/style-guide.md"],

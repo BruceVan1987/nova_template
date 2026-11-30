@@ -20,7 +20,8 @@ class ContextActPlanTests(unittest.TestCase):
     source_candidates = timeline_fixture.ContextTimelineTests.source_candidates
 
     def card(self, acts=VALID_ACT_PLAN):
-        return "## 本章控制卡\n\n- 场面简报：甲先敲门，等回应后才进门。\n\n" + acts + "\n---\n\n他提起包袱。\n"
+        return ("## 本章控制卡\n\n- 场面简报：甲先敲门，等回应后才进门。\n"
+                "- 人物画面：甲背着一只补丁摞补丁的包袱。\n- 落点：乙收下包袱。\n\n" + acts + "\n---\n\n他提起包袱。\n")
 
     def set_card(self, acts=VALID_ACT_PLAN):
         path = self.root / "chapters/drafts/卷一/0002-测试.md"
@@ -30,20 +31,15 @@ class ContextActPlanTests(unittest.TestCase):
 
     def test_every_act_is_rendered_in_full_p0_write_card_and_existing_plan(self):
         path = self.set_card()
-        for task, label in (("write", "目标章正向控制卡"), ("plan", "目标章控制卡")):
+        for task, label in (("write", "目标章控制卡"), ("plan", "目标章控制卡")):
             with self.subTest(task=task):
                 output, selected, omitted = self.build(task)
                 cards = [candidate for candidate in selected if candidate.label == label]
                 self.assertEqual(len(cards), 1)
                 self.assertEqual(cards[0].priority, "P0")
                 self.assertEqual(cards[0].path, path)
-                if task == "write":
-                    self.assertIn("| 1 | 第一日清晨，门外 | 甲先敲门；乙开门后才看见包袱。 |", cards[0].content)
-                    self.assertIn("| 2 | 第一日午前，屋内 | 乙递出空碗；甲把自己的毡抱走。 |", cards[0].content)
-                    self.assertNotIn("幕初状态", cards[0].content)
-                    self.assertNotIn("无新增知情", cards[0].content)
-                else:
-                    self.assertIn(VALID_ACT_PLAN.rstrip(), cards[0].content)
+                self.assertIn(VALID_ACT_PLAN.rstrip(), cards[0].content)
+                self.assertIn("- 人物画面：甲背着一只补丁摞补丁的包袱。", cards[0].content)
                 # 断言渲染的正文区块，不能仅凭纳入清单里的标签算成功。
                 rendered = output.split(f"# [P0] {label}\n\n", 1)[1]
                 self.assertIn(cards[0].content.rstrip(), rendered)
@@ -56,24 +52,16 @@ class ContextActPlanTests(unittest.TestCase):
                     self.build(task, max_chars=required - 1)
         output, selected, _ = self.build("write")
         labels = [candidate.label for candidate in sorted(selected, key=lambda candidate: candidate.order)]
-        self.assertEqual(labels[-3:], ["上章结尾原文", "目标章正向控制卡", "写作标准"])
+        self.assertEqual(labels[-3:], ["上章结尾原文", "目标章控制卡", "写作标准"])
         self.assertTrue(self.story._standard_last_ok(selected))
 
-    def test_card_length_limits_block_writing_until_trimmed(self):
+    def test_legacy_card_has_no_old_cell_length_limits(self):
         long_event = "甲先敲门" + "，又敲了一下" * 30 + "。"
         self.set_card(VALID_ACT_PLAN.replace("甲先敲门；乙开门后才看见包袱。", long_event))
-        with self.assertRaisesRegex(ValueError, "第 1 幕的「本幕依次发生的事」.*超过 120 字"):
-            self.build("write")
-        path = self.root / "chapters/drafts/卷一/0002-测试.md"
-        path.write_text(path.read_text(encoding="utf-8").replace("status: draft", "status: 已确认"), encoding="utf-8")
-        self.build("write")
-        path.write_text(path.read_text(encoding="utf-8").replace("status: 已确认", "status: draft"), encoding="utf-8")
-        self.set_card()
         self.build("write")
         story = self.root / "story.md"
         story.write_text(story.read_text(encoding="utf-8").replace("status: active", "status: active\ntarget-chapter-length: 400"), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "写作视图 \\d+ 字，超过目标单章字数 400 的 25%"):
-            self.build("write")
+        self.build("write")
 
     def test_revise_full_source_retains_every_act_even_when_table_needs_repair(self):
         for acts in (VALID_ACT_PLAN, VALID_ACT_PLAN.replace("| 2 |", "| 9 |"), ""):
@@ -165,7 +153,7 @@ class ContextActPlanTests(unittest.TestCase):
         stdout = io.StringIO()
         with mock.patch.object(self.story, "_load_chapters", side_effect=AssertionError("不应写章节缓存")), redirect_stdout(stdout):
             self.assertEqual(self.story.cmd_plan_check(SimpleNamespace(chapter=2)), 0)
-        self.assertIn("仍须按原文核对", stdout.getvalue())
+        self.assertIn("控制卡结构完整", stdout.getvalue())
         self.assertEqual(snapshot(), before)
         self.set_card("")
         stderr = io.StringIO()
@@ -200,7 +188,7 @@ class ContextActPlanTests(unittest.TestCase):
             def altered_build(*args, **kwargs):
                 output, selected, omitted = original_build(*args, **kwargs)
                 if args[0] == "write":
-                    card = next(candidate for candidate in selected if candidate.label == "目标章正向控制卡")
+                    card = next(candidate for candidate in selected if candidate.label == "目标章控制卡")
                     if alteration == "missing":
                         selected.remove(card)
                     elif alteration == "optional":
@@ -212,7 +200,7 @@ class ContextActPlanTests(unittest.TestCase):
                 stdout = io.StringIO()
                 with redirect_stdout(stdout):
                     self.assertEqual(self.story.cmd_context_audit(SimpleNamespace()), 1)
-                self.assertIn("完整逐幕控制卡", stdout.getvalue())
+                self.assertIn("完整目标章控制卡", stdout.getvalue())
 
     def test_context_audit_reports_legacy_write_as_unready(self):
         self.set_card("")
@@ -222,35 +210,36 @@ class ContextActPlanTests(unittest.TestCase):
         self.assertIn("最近章写作包: 失败", stdout.getvalue())
         self.assertIn("缺少「逐幕安排」", stdout.getvalue())
 
-    def test_rules_audit_only_accepts_the_specific_legacy_write_rejection(self):
+    def test_rules_audit_reports_failed_write_and_skips_unready_cards(self):
         spec = importlib.util.spec_from_file_location("rules_audit_act_test", ROOT / "scripts/rules_audit.py")
         audit = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(audit)
-        self.set_card("")
         with mock.patch.object(audit, "ROOT", self.root):
-            expected = "错误：第 2 章不可开写：控制卡缺少「逐幕安排」；先锁定逐幕计划，再生成写作包\n"
-            cases = ((2, expected, "", True), (2, "缺少必需时间线", "", False), (0, "", "伪造的正常写作包", False))
-            for code, stderr, stdout, accepted in cases:
-                with self.subTest(code=code, stderr=stderr), mock.patch.object(audit.subprocess, "run", return_value=subprocess.CompletedProcess([], code, stdout=stdout, stderr=stderr)):
-                    self.assertEqual(audit.check_context("write", 2) == [], accepted)
+            failed = subprocess.CompletedProcess([], 2, stdout="", stderr="错误：第 2 章不可开写")
+            with mock.patch.object(audit.subprocess, "run", return_value=failed):
+                self.assertTrue(any("生成失败" in error for error in audit.check_context("write", 2)))
+            def plan_check(command, **kwargs):
+                return subprocess.CompletedProcess(command, 1 if command[-1] == "2" else 0, stdout="", stderr="")
+            with mock.patch.object(audit.subprocess, "run", side_effect=plan_check):
+                self.assertEqual(audit.ready_chapter(), 1)
 
     def test_rules_audit_checks_actual_p0_card_content_instead_of_list_labels(self):
         spec = importlib.util.spec_from_file_location("rules_audit_render_test", ROOT / "scripts/rules_audit.py")
         audit = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(audit)
         output, _, _ = self.build("write")
-        second_act = "| 2 | 第一日午前，屋内 | 乙递出空碗；甲把自己的毡抱走。 |"
+        second_act = "乙递出空碗；甲把自己的毡抱走。"
         cases = (
             (output, False),
-            (output.replace(second_act + "\n", ""), True),
-            (output.replace("# [P0] 目标章正向控制卡", "# [P1] 目标章正向控制卡"), True),
-            (output.replace("# [P0] 目标章正向控制卡", "# [P0] 只有清单还在"), True),
+            (output.replace(second_act, ""), True),
+            (output.replace("# [P0] 目标章控制卡", "# [P1] 目标章控制卡"), True),
+            (output.replace("# [P0] 目标章控制卡", "# [P0] 只有清单还在"), True),
         )
         with mock.patch.object(audit, "ROOT", self.root), mock.patch.object(audit, "QUALITY_RULES", self.root / "references/style-guide.md"):
             for rendered, malformed in cases:
                 with self.subTest(malformed=malformed), mock.patch.object(audit.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout=rendered, stderr="")):
                     errors = audit.check_context("write", 2)
-                    self.assertEqual(any("逐幕控制卡写作视图" in error for error in errors), malformed, errors)
+                    self.assertEqual(any("没有原样载入控制卡" in error for error in errors), malformed, errors)
 
     def context_args(self, out, **overrides):
         values = dict(task="write", chapter=2, focus=[], include=[], max_chars=self.story.CONTEXT_CONFIG["default_max_chars"], voice_chapter=None, out=out)
@@ -264,7 +253,7 @@ class ContextActPlanTests(unittest.TestCase):
         with redirect_stdout(stdout):
             self.assertEqual(self.story.cmd_context(self.context_args(relative)), 0)
         self.assertEqual((self.root / relative).read_text(encoding="utf-8"), expected)
-        self.assertIn("| 2 | 第一日午前，屋内 | 乙递出空碗；甲把自己的毡抱走。 |", expected)
+        self.assertIn("乙递出空碗；甲把自己的毡抱走。", expected)
         self.assertEqual(stdout.getvalue(), f"已生成 {relative}\n")
         self.assertNotIn("逐幕安排", stdout.getvalue())
 

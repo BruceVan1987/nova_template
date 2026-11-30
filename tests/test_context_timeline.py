@@ -76,8 +76,14 @@ class ContextTimelineTests(unittest.TestCase):
     def source_candidates(self, candidates, path):
         return [candidate for candidate in candidates if candidate.path.resolve() == path.resolve()]
 
+    def test_write_pack_leaves_the_timeline_to_the_card(self):
+        # 写作包不载时间线：本章时间范围写在控制卡里。
+        output, selected, omitted = self.build("write")
+        self.assertEqual(self.source_candidates(selected + omitted, self.timeline), [])
+        self.assertNotIn("开篇前四年", output)
+
     def test_chapter_tasks_require_full_timeline_with_all_message_clocks(self):
-        for task in ("plan", "write", "revise", "review"):
+        for task in ("plan", "revise", "review"):
             with self.subTest(task=task):
                 output, selected, omitted = self.build(task)
                 timelines = self.source_candidates(selected, self.timeline)
@@ -91,7 +97,10 @@ class ContextTimelineTests(unittest.TestCase):
 
     def test_include_aliases_do_not_duplicate_timeline_or_change_tail_order(self):
         includes = ["plot/timeline.md", str(self.timeline), "plot/../plot/timeline.md", "plot/time-link.md"]
-        for task in ("plan", "write", "revise", "review"):
+        output, selected, _ = self.build("write", includes=includes)
+        self.assertEqual(len(self.source_candidates(selected, self.timeline)), 1)
+        self.assertEqual(re.findall(r"^# \[P\d\] (.+)$", output, re.MULTILINE)[-1], "写作标准")
+        for task in ("plan", "revise", "review"):
             with self.subTest(task=task):
                 baseline, base_selected, _ = self.build(task)
                 output, selected, omitted = self.build(task, includes=includes)
@@ -109,9 +118,9 @@ class ContextTimelineTests(unittest.TestCase):
                 _, selected, _ = self.build(task)
                 required = sum(c.size for c in selected if c.priority == "P0")
                 _, tight_selected, tight_omitted = self.build(task, max_chars=required)
-                expected_paths = [self.timeline, self.root / "characters/甲.md"]
+                expected_paths = [self.root / "characters/甲.md"]
                 if task != "write":
-                    expected_paths.append(self.arc)
+                    expected_paths.extend([self.timeline, self.arc])
                 if task != "plan":
                     expected_paths.extend([self.place, self.root / "references/style-guide.md"])
                 for path in expected_paths:
@@ -137,6 +146,23 @@ class ContextTimelineTests(unittest.TestCase):
                 self.assertEqual(self.source_candidates(selected, self.root / "characters/甲.md")[0].priority, "P0")
         _, selected, _ = self.build("plan", chapter=3)
         self.assertEqual(self.source_candidates(selected, self.root / "characters/甲.md")[0].priority, "P0")
+
+    def test_card_stage_write_pack_carries_previous_chapter_cast(self):
+        # 控制卡阶段本章 frontmatter 还没填人物，写作包要承接上章出场人物、当前状态和地点。
+        chapter = self.root / "chapters/drafts/卷一/0002-测试.md"
+        text = chapter.read_text(encoding="utf-8")
+        for old, new in (("pov: 甲", "pov: 甲（章末另一视角）"), ("characters: [甲]", "characters: []"),
+                         ("mentions: [乙]", "mentions: []"), ("objects: [包袱]", "objects: []"),
+                         ("locations: [门口]", "locations: []")):
+            text = text.replace(old, new)
+        chapter.write_text(text, encoding="utf-8")
+        for task in ("plan", "write"):
+            with self.subTest(task=task):
+                _, selected, _ = self.build(task)
+                self.assertEqual(self.source_candidates(selected, self.root / "characters/甲.md")[0].priority, "P0")
+                self.assertTrue(self.source_candidates(selected, self.root / "continuity/state.md"))
+        _, selected, _ = self.build("write")
+        self.assertTrue(self.source_candidates(selected, self.place))
 
     def test_current_arc_explicit_include_is_deduplicated(self):
         for task in ("plan", "revise", "review"):
@@ -166,7 +192,7 @@ class ContextTimelineTests(unittest.TestCase):
 
     def test_context_audit_requires_actual_full_p0_timeline_in_every_chapter_task(self):
         original_build = self.story.build_context
-        for task in ("plan", "write", "revise", "review"):
+        for task in ("plan", "revise", "review"):
             for alteration in ("missing", "duplicate", "truncated", "optional"):
                 def altered_build(*args, **kwargs):
                     output, selected, omitted = original_build(*args, **kwargs)

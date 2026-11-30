@@ -44,8 +44,18 @@ class ChapterReviewTests(unittest.TestCase):
     def write_chapter(self, prose, status="draft", title="测试", extra=""):
         self.chapter.write_text(
             f"---\nchapter: 1\nvolume: 1\ntitle: {title}\nstatus: {status}\n"
-            f"word-count: 0\n{extra}---\n\n## 本章控制卡\n\n- 场面简报：甲想进门讨口热水，乙憋着昨夜的火不肯开门，停在门闩落下那一声。\n\n"
-            + VALID_ACT_PLAN + f"\n隐藏的控制卡材料。\n\n---\n\n{prose}\n",
+            f"word-count: 0\n{extra}---\n\n## 本章控制卡\n\n"
+            "- 本章时间范围：第一日清晨到第一日午前。\n"
+            "- 今天的危：追兵快到街口。\n"
+            "- 篇幅重心：门外对峙是重场。\n"
+            "- 人物画面：甲背着破包袱。\n\n"
+            "### 作者已定\n\n- 门最后关上。\n\n"
+            "### 规划提议\n\n- 无\n\n"
+            "### 逐幕安排\n\n"
+            "#### 第1幕 第一日清晨，门外\n\n"
+            "- 各方处境：甲想进门讨口热水，乙憋着昨夜的火。\n"
+            "- 必须发生的事：甲敲门，乙递出空碗，甲抱走毡，门重新关上。\n\n"
+            f"隐藏的控制卡材料。\n\n---\n\n{prose}\n",
             encoding="utf-8",
         )
 

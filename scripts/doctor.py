@@ -38,6 +38,12 @@ def project_config_problems():
     for name, value in required_positive.items():
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
             problems.append(f"{name} 必须是正整数")
+    limits = config.get("limits", {})
+    for key in ("card_format_from", "gates_from", "card_own_cjk", "chapter_max_chars", "acts_max", "acts_max_from", "writer_prompt_own_cjk"):
+        if key in limits:
+            val = limits[key]
+            if isinstance(val, bool) or not isinstance(val, int) or val < 0:
+                problems.append(f"limits.{key} 必须是非负整数")
     lint = config.get("lint", {})
     for name in ("light_register", "bare_dialogue"):
         profile = lint.get(name, {})

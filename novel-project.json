@@ -20,8 +20,12 @@
     "character_source_other_bytes": 10000,
     "character_hot_protagonist_bytes": 8500,
     "character_hot_other_bytes": 6000,
-    "act_cell_chars": 120,
-    "card_write_view_ratio": 0.25
+    "card_format_from": 1,
+    "gates_from": 1,
+    "card_own_cjk": 2000,
+    "chapter_max_chars": 0,
+    "acts_max": 0,
+    "acts_max_from": 0
   },
   "writing": {
     "target_total_words": 0
