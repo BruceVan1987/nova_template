@@ -66,6 +66,7 @@ PROMISES_ARCHIVE = ARCHIVE_DIR / "promises.md"
 QUESTIONS_ARCHIVE = ARCHIVE_DIR / "questions.md"
 MIGRATION_MAP = ARCHIVE_DIR / "migration-map.md"
 SCENE_LOG_PATH = ROOT / "continuity" / "scene-log.md"
+NAMING_PATH = ROOT / "references" / "naming-conventions.md"
 VOICE_SAMPLES_PATH = ROOT / "references" / "voice-samples.md"
 QUALITY_RULES = ROOT / "references" / "style-guide.md"
 CONTEXT_CACHE_DIR = ROOT / ".story-cache"
@@ -99,9 +100,15 @@ DEFAULT_PROJECT_CONFIG = {
         "character_hot_other_bytes": 6000,
     },
     "writing": {"target_total_words": 0},
-    "lint": {"character_entry_warn_chars": 300, "name_shorthand": [],
-             "light_register": {"enabled": False, "warn_per_k": 1.0, "block_per_k": 2.0},
-             "bare_dialogue": {"enabled": False}},
+    "lint": {
+        "character_entry_warn_chars": 300,
+        "name_shorthand": [],
+        "banned_names": [],
+        "anachronisms": [],
+        "word_frequency": [],
+        "light_register": {"enabled": False, "warn_per_k": 1.0, "block_per_k": 2.0},
+        "bare_dialogue": {"enabled": False},
+    },
 }
 
 
@@ -194,6 +201,31 @@ PROSE_ARCHAIC_PARAGRAPH_THRESHOLD = 3
 PROSE_ELLIPSIS_WARNING_THRESHOLD = 5
 PROSE_SHORT_SENTENCE_MAX_CHARS = 9
 PROSE_SHORT_SENTENCE_RUN = 5
+# 旁白里用否定句代替人物反应（“没说话”“没接话”一类）；只数引号外的叙述，
+# 按每千字密度汇总提醒，个别必要的沉默不判错。
+PROSE_NEGATED_REACTION_RE = re.compile(
+    r"没(?:有)?(?:再)?(?:说话|吭声|作声|出声|接话|开口|应声|回答|言语|理他|理她|理会|看他|看她|多问|再问|往下说|动静)"
+    r"|一言不发|默不作声|不吭声"
+    # 动作边界澄清：替读者排除本来没人会想到的动作（没停、没回头、没进门）。
+    r"|没(?:有)?(?:再)?(?:动(?![刀手笔筷过])|停(?!过)|回头|抬头|起身|站起来|反驳|进(?:门|屋|铺|去|来)|心虚)"
+    r"|一个字也没|一点(?:意外|反应)也没有|不心虚|纹丝(?:不|未)动"
+)
+PROSE_EMPTY_EMPHASIS_DEFAULT = (
+    r"连[^，。；：“”\n]{1,16}?[都也](?:没|不|找不|看不|听不|赶不|沾不|碰不)[^，。；：“”\n]{0,6}"
+    r"|别说[^，。；：“”\n]{1,18}[，,]连[^，。；：“”\n]{1,18}"
+    r"|(?:压根|根本|自始至终|从头到尾)(?:都)?没[^，。；：“”\n]{1,10}"
+    r"|(?:汗|血|水|泥|灰|尘|声|气|影|动静|眼|手|脚|刀|剑|鞘|衣角|袖口)[^，。；：“”\n]{0,3}[都也]没[^，。；：“”\n]{1,6}"
+    r"|半(?!天|夜|路|晌)[^，。；：“”\n]{1,6}?[都也](?:没有|没|不)[^，。；：“”\n]{0,4}"
+    r"|(?:谁|什么|哪儿)[都也](?:没|不)(?![^，。；：“”\n]{0,5}过的)[^，。；：“”\n]{0,5}"
+    r"|一(?:句话|个字|句|点|丝|眼|口|步|声|根|粒|滴|片|下(?!午))[^，。；：“”\n]{0,4}?[都也](?:没有|没|不)[^，。；：“”\n]{0,4}"
+)
+PROSE_NEGATED_REACTION_WARN_PER_K = 0.5
+PROSE_STATIC_REACTION_DEFAULT = (
+    r"一动不动|怔住|怔怔|愣住|愣在|僵住|僵在|呆住|发呆|没眨眼|落泪|落下泪|流泪|泪水|红了眼|眼眶发红|鸦雀无声|静得"
+)
+PROSE_STATIC_REACTION_WARN_COUNT = 3
+PROSE_REPEAT_NGRAM = 5
+PROSE_REPEAT_MARKER_RE = re.compile(r"了|着|过|一下|一声|地")
 
 
 LIGHT_REGISTER_RE = re.compile(
@@ -542,8 +574,46 @@ def find_prose_style_warnings(body, status=None):
             "请核对是否为有意加速；若不是，用动作因果、感官变化或转折关系合并部分句子",
         ))
 
+    # “连X都没有／半句也没有”这类拿“没有”来强调的句子，多了容易审美疲劳。
+    empty_cfg = LINT_CONFIG.get("empty_emphasis") or {}
+    if empty_cfg.get("enabled", True) is not False:
+        empty_re = re.compile(empty_cfg.get("pattern") or PROSE_EMPTY_EMPHASIS_DEFAULT)
+        empty_hits = []
+        for line_no, line in enumerate(prose_lines, start=1):
+            narration = re.sub(r"“[^”]*”|\"[^\"]*\"", "", re.sub(r"<!--.*?-->", "", line))
+            empty_hits.extend((line_no, m.group(0)) for m in empty_re.finditer(narration))
+        if len(empty_hits) >= int(empty_cfg.get("warn_count", 2)):
+            samples = "、".join(f"第{line_no}行「{word}」" for line_no, word in empty_hits[:8])
+            warnings.append((
+                empty_hits[0][0],
+                "空强调句",
+                f"{len(empty_hits)}处：{samples}",
+                "“连……都没有”“半……也没有”这类句子删掉，或直接写那里有什么、人在做什么；一章最多留一处",
+            ))
+
     if status == "已确认":
         return warnings
+
+    negated_hits = []
+    for line_no, line in enumerate(prose_lines, start=1):
+        narration = re.sub(r"“[^”]*”|\"[^\"]*\"", "", re.sub(r"<!--.*?-->", "", line))
+        negated_hits.extend((line_no, match.group(0)) for match in PROSE_NEGATED_REACTION_RE.finditer(narration))
+    if negated_hits:
+        char_count = count_prose_words(body)
+        density = len(negated_hits) * 1000 / char_count if char_count else float("inf")
+        if density >= PROSE_NEGATED_REACTION_WARN_PER_K:
+            samples = "、".join(f"第{line_no}行「{word}」" for line_no, word in negated_hits[:8])
+            warnings.append((
+                negated_hits[0][0],
+                "否定式反应密度",
+                f"{len(negated_hits)}处（{density:.1f}/千字，阈值 {PROSE_NEGATED_REACTION_WARN_PER_K:g}）：{samples}",
+                "删掉或改写成这一刻人物看着哪里、手在做什么；非写沉默不可的保留一两处",
+            ))
+
+    warnings.extend(_anachronism_warnings(prose_lines))
+    warnings.extend(_static_reaction_warnings(prose_lines, body))
+    warnings.extend(_repeated_phrase_warnings(prose_lines))
+    warnings.extend(_word_frequency_warnings(prose_lines))
 
     light_cfg = LINT_CONFIG.get("light_register") or {}
     register_pattern = _light_register_pattern()
@@ -592,6 +662,104 @@ def find_prose_style_warnings(body, status=None):
         ))
 
     return warnings
+
+
+def _narration_only(line):
+    return re.sub(r"“[^”]*”|\"[^\"]*\"", "｜", re.sub(r"<!--.*?-->", "", line))
+
+
+def _anachronism_warnings(prose_lines):
+    """时代或世界观禁词：不合设定的物件、说法和计量单位，配置在 lint.anachronisms。"""
+    hits = []
+    for rule in LINT_CONFIG.get("anachronisms") or []:
+        pattern = re.compile(rule["pattern"])
+        narration_only = rule.get("scope") == "narration"
+        for line_no, line in enumerate(prose_lines, start=1):
+            if line.strip().startswith("#"):
+                continue
+            text = _narration_only(line) if narration_only else re.sub(r"<!--.*?-->", "", line)
+            for match in pattern.finditer(text):
+                hits.append((line_no, match.group(0), rule.get("reason", "")))
+    if not hits:
+        return []
+    samples = "、".join(f"第{line_no}行「{word}」（{reason}）" for line_no, word, reason in hits[:8])
+    return [(hits[0][0], "时代禁词", f"{len(hits)}处：{samples}", "换成符合当前时代或设定的物件与说法；确属人物有意使用的口吻可保留")]
+
+
+def _word_frequency_warnings(prose_lines):
+    """词频提醒：口头禅或特定高频词这类单看不错、一章用多了才扎眼的词，配置在 lint.word_frequency。"""
+    warnings = []
+    for rule in LINT_CONFIG.get("word_frequency") or []:
+        pattern = re.compile(rule["pattern"])
+        narration_only = rule.get("scope") == "narration"
+        limit = int(rule.get("max", 3))
+        hits = []
+        for line_no, line in enumerate(prose_lines, start=1):
+            if line.strip().startswith("#"):
+                continue
+            text = _narration_only(line) if narration_only else re.sub(r"<!--.*?-->", "", line)
+            hits.extend((line_no, match.group(0)) for match in pattern.finditer(text))
+        if len(hits) <= limit:
+            continue
+        counts = {}
+        for _, word in hits:
+            counts[word] = counts.get(word, 0) + 1
+        detail = "、".join(f"「{word}」{n}次" for word, n in sorted(counts.items(), key=lambda kv: -kv[1])[:8])
+        warnings.append((hits[0][0], rule.get("label", "词频"), f"全章{len(hits)}处（上限 {limit}）：{detail}", rule.get("advice", "减到上限以内，换说法或删掉")))
+    return warnings
+
+
+def _static_reaction_warnings(prose_lines, body):
+    """静态反应：发呆、僵住、落泪、静得这类写法，同章多了就读着重复。词表可在 lint.static_reactions.pattern 覆盖。"""
+    cfg = LINT_CONFIG.get("static_reactions") or {}
+    if cfg.get("enabled", True) is False:
+        return []
+    pattern = re.compile(cfg.get("pattern") or PROSE_STATIC_REACTION_DEFAULT)
+    threshold = int(cfg.get("warn_count", PROSE_STATIC_REACTION_WARN_COUNT))
+    hits = []
+    for line_no, line in enumerate(prose_lines, start=1):
+        hits.extend((line_no, match.group(0)) for match in pattern.finditer(_narration_only(line)))
+    if len(hits) < threshold:
+        return []
+    samples = "、".join(f"第{line_no}行「{word}」" for line_no, word in hits[:8])
+    return [(hits[0][0], "静态反应重复", f"{len(hits)}处（阈值 {threshold}）：{samples}", "换成这一刻人物手上、眼睛、脚下在做的具体动作；真要停住的留一处")]
+
+
+def _repeated_phrase_warnings(prose_lines):
+    """同章重复短语：旁白里同一个带动作标记的五字说法在不同段落出现两次以上（如“抽了抽鼻子”“扑通一声”）。"""
+    n = PROSE_REPEAT_NGRAM
+    seen = {}
+    for line_no, line in enumerate(prose_lines, start=1):
+        if line.strip().startswith("#"):
+            continue
+        for segment in re.split(r"[，。！？；：、｜“”…—\s]", _narration_only(line)):
+            for i in range(len(segment) - n + 1):
+                gram = segment[i:i + n]
+                if PROSE_REPEAT_MARKER_RE.search(gram) and not re.search(r"[A-Za-z0-9]", gram):
+                    seen.setdefault(gram, set()).add(line_no)
+    groups = {}
+    for gram, lines in seen.items():
+        if len(lines) >= 2:
+            groups.setdefault(tuple(sorted(lines)), []).append(gram)
+    merged = []
+    for lines, grams in sorted(groups.items()):
+        pieces = sorted(grams)
+        changed = True
+        while changed:
+            changed = False
+            for a in pieces:
+                for b in pieces:
+                    if a is not b and a[-(n - 1):] == b[:n - 1]:
+                        pieces = [x for x in pieces if x is not a and x is not b] + [a + b[n - 1:]]
+                        changed = True
+                        break
+                if changed:
+                    break
+        merged.extend([piece, lines] for piece in sorted(pieces))
+    if not merged:
+        return []
+    samples = "、".join(f"「{gram}」（第{'、'.join(map(str, lines[:3]))}行）" for gram, lines in merged[:8])
+    return [(merged[0][1][0], "同章重复短语", f"{len(merged)}组：{samples}", "同一个说法别在一章里用两次；有意呼应的保留，其余换说法或删掉一处")]
 
 
 def _light_register_pattern():
@@ -2549,6 +2717,11 @@ def build_context(task, chapter, focuses=None, includes=None, max_chars=None, vo
 
     story_label = "故事核心" if task == "write" else "故事硬约束"
     candidates = [ContextCandidate("P0", story_label, ROOT / "story.md", _story_core(task), "所有任务必读")]
+    naming = _naming_rules_excerpt() if task in ("plan", "write", "revise") else ""
+    if naming:
+        candidates.append(ContextCandidate(
+            "P0", "命名规范", NAMING_PATH, naming, "新起人名、地名前必读；临场起名最容易越界",
+        ))
     candidates.append(ContextCandidate(
         "P0", "故事时间线", TIMELINE_PATH, TIMELINE_PATH.read_text(encoding="utf-8"),
         "日期、行动与消息时钟必读；规划和作者侧排程不自动增加人物知情",
@@ -3476,6 +3649,41 @@ def _skeleton_lint(chapters):
     return problems, warnings
 
 
+def _naming_rules_excerpt():
+    """只取命名规范里已填写的人物、地点规则表，空模板返回空串。"""
+    if not NAMING_PATH.exists():
+        return ""
+    text = NAMING_PATH.read_text(encoding="utf-8")
+    kept = []
+    for title in ("人物命名", "地点与势力命名"):
+        match = re.search(rf"^## {title}\s*$(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL)
+        if not match:
+            continue
+        rows = [line for line in match.group(1).splitlines()
+                if line.startswith("|") and "_(暂无)_" not in line]
+        if len(rows) > 2:
+            kept.append(f"## {title}\n\n" + "\n".join(rows))
+    return "\n\n".join(kept) + "\n" if kept else ""
+
+
+def _banned_name_hits(name, chapter, first_appearance=None):
+    """按 lint.banned_names 检查人名；只在名字首次出场的那一章检查，生效章之前的旧名字不追溯。"""
+    if not name or not isinstance(chapter, int):
+        return []
+    debut = first_appearance if isinstance(first_appearance, int) else chapter
+    if debut != chapter:
+        return []
+    hits = []
+    for rule in LINT_CONFIG.get("banned_names") or []:
+        if chapter < (rule.get("from_chapter") or 0):
+            continue
+        if name in (rule.get("allowed") or []):
+            continue
+        if re.search(rule.get("pattern", "(?!)"), name):
+            hits.append(f"「{name}」{rule.get('reason') or '违反命名规范'}（见 references/naming-conventions.md）")
+    return hits
+
+
 def cmd_lint(args):
     problems = []
     warnings = []
@@ -3489,6 +3697,7 @@ def cmd_lint(args):
     character_death_chapter = {}
     character_scopes = {}
     character_reference_records = {}
+    character_first_appearance = {}
     for p in iter_entity_files(CHARACTERS_DIR):
         fm, _, _ = read_doc(p)
         display_name = fm.get("name") or p.stem
@@ -3501,6 +3710,10 @@ def cmd_lint(args):
         known_primary_characters.add(display_name)
         known_characters.add(display_name)
         known_characters.add(p.stem)
+        first_seen = str(fm.get("first-appearance") or "").strip()
+        if first_seen.isdigit():
+            for identifier in (display_name, p.stem):
+                character_first_appearance[identifier] = int(first_seen)
         character_scopes[display_name] = scope
         character_scopes[p.stem] = scope
         for alias in fm.get("aliases") or []:
@@ -3564,6 +3777,8 @@ def cmd_lint(args):
             seen_chapter_numbers[num] = rel
 
         for name in fm.get("characters") or []:
+            for message in _banned_name_hits(name, num, character_first_appearance.get(name)):
+                problems.append(f"[命名违规] {rel}：{message}")
             if name and name not in known_characters:
                 problems.append(f"[未登记人物] {rel} 引用了人物「{name}」，但 characters/ 下没有对应文件")
             elif character_scopes.get(name) == "direction-only":

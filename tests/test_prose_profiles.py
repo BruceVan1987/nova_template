@@ -8,9 +8,10 @@ class ProseProfileTests(unittest.TestCase):
 
     def test_new_project_does_not_enforce_colloquial_register(self):
         body="---\n\n明早他便动身，余下三日再说。"
-        categories=[item[1] for item in self.story.find_prose_style_warnings(body)]
-        self.assertNotIn("轻度书面词密度",categories)
-        self.assertIsNone(self.story._light_register_gate_error({"fm":{"chapter":1}},body))
+        with mock.patch.object(self.story,"LINT_CONFIG",{}):
+            categories=[item[1] for item in self.story.find_prose_style_warnings(body)]
+            self.assertNotIn("轻度书面词密度",categories)
+            self.assertIsNone(self.story._light_register_gate_error({"fm":{"chapter":1}},body))
 
     def test_project_can_select_its_own_pattern_and_warning_threshold(self):
         config={"light_register":{"enabled":True,"pattern":"忽然","warn_per_k":1}}

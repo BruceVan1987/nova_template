@@ -61,6 +61,41 @@ def project_config_problems():
                         raise ValueError("不能匹配空字符串")
                 except (ValueError, re.error) as exc:
                     problems.append(f"lint.{name}.pattern 无效：{exc}")
+    for list_name in ("banned_names", "anachronisms", "word_frequency"):
+        if list_name not in lint:
+            continue
+        rules = lint.get(list_name)
+        if not isinstance(rules, list):
+            problems.append(f"lint.{list_name} 必须为列表")
+            continue
+        for idx, rule in enumerate(rules):
+            if not isinstance(rule, dict):
+                problems.append(f"lint.{list_name}[{idx}] 必须为对象")
+                continue
+            pat = rule.get("pattern")
+            if not isinstance(pat, str) or not pat:
+                problems.append(f"lint.{list_name}[{idx}].pattern 必须为非空正则")
+            else:
+                try:
+                    re.compile(pat)
+                except re.error as exc:
+                    problems.append(f"lint.{list_name}[{idx}].pattern 无效：{exc}")
+    for opt_name in ("empty_emphasis", "static_reactions"):
+        if opt_name not in lint:
+            continue
+        profile = lint.get(opt_name)
+        if not isinstance(profile, dict):
+            problems.append(f"lint.{opt_name} 必须为对象")
+            continue
+        if "enabled" in profile and not isinstance(profile["enabled"], bool):
+            problems.append(f"lint.{opt_name}.enabled 必须为布尔值")
+        if "pattern" in profile:
+            try:
+                if not isinstance(profile["pattern"], str) or not profile["pattern"]:
+                    raise ValueError("必须为非空正则")
+                re.compile(profile["pattern"])
+            except (ValueError, re.error) as exc:
+                problems.append(f"lint.{opt_name}.pattern 无效：{exc}")
     return problems
 
 
