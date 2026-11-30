@@ -1,23 +1,24 @@
 # 更新记录
 
-## 未发布
+## 2.1.0 — 2026-11-30
 
-来自正式项目第一单元的作者复盘：
+从长篇正式项目连续几十章的写作、审阅与作者手改复盘中沉淀出的通用脚手架升级，保持模板零作品内容与零模型硬编码；配置 `schema_version` 仍为 `1`。
 
-- 控制卡分层：写作包只载写作视图（场面简报、物件与动作、本章时间范围、每幕的时段地点与转折）；幕初幕末状态、知情变化等核对层只进规划与审阅包。实测中控制卡长到正文的 0.86 倍、正文与卡逐字重合升到 5.7%，写手会复述知情边界和台账缩写。
-- 控制卡篇幅门槛：写作视图不超过目标单章字数的 25%，逐幕表每格不超过 120 字（`limits.card_write_view_ratio`、`limits.act_cell_chars`），`plan-check`、写作包生成和 `ready-chapter` 拦下超长的卡。
-- 立场推演分两期：锁卡前只做选择推演，结论一两句进控制卡；锁卡后做表达推演，结果写成声口便笺用 `--include` 进写作包，不再把表达倾向融入场面简报。
+### 规则与控制卡架构
+- **写前／写后规则两层分治**：`references/style-guide.md` 收束为 ≤10 条写前正面标准（`write`/`revise` 包整份置尾，不再切片，字节上限 8000）；新增 `references/common-errors.md`（≤20 条写后检查单，分 A 栏自动检查与 B 栏对着读，写手提示不放）；`rules_audit.py` 新增 `story.md`「基调与文风」归口校验。
+- **瘦卡场面设计与三道门槛**：控制卡升级为轻量场面设计（`本章时间范围`、`今天的危`、`篇幅重心`、`人物画面`、拆分 `### 作者已定` 与 `### 规划提议`、每幕仅留 `各方处境` 与 `必须发生的事`）；写作视图隐藏 `各方处境` 与 `篇幅重心`，由写手落笔前自盘场面；`plan-check` 新增可配置硬闸（自写字数上限 `card_own_cjk`、卡内禁心理／因果词、可选单章最大幕数 `acts_max`），同时通过 `card_format_from` 向下兼容旧六栏表。
+- **写作包防剧透瘦身**：`context --task write` 剔除 `story.md`、时间线、关系卡、伏笔／悬念表、卷纲、最近摘要和纳入清单；人物写作视图隐藏「目标与动机」；`state.md` 仅留本章在场／点名人物，草稿未填 `characters` 时自动承接上章出场人物；`worldbuilding/systems/` 常驻设定支持 frontmatter `triggers` 按控制卡关键词触发载入；`plan` 包的伏笔／悬念按「下一核验」到期自动必带；命名规范有效规则自动摘录进上下文包。
 
-以下来自一次完整端到端测试（冷启动执行者按框架写三章，独立代理做冷读与立场推演，再与无框架版本盲评对比）：
+### 工具链与自动化检查
+- **可配置 `lint` 扩充**：新增 `lint.banned_names`（按 `from_chapter` 仅查首次出场、支持 `allowed` 白名单）、`lint.anachronisms`（支持 `scope: "narration"`）、`lint.word_frequency`（惯用词与高频梗单章上限）；内置空强调句（`lint.empty_emphasis`）、否定式反应密度、静态反应重复（`lint.static_reactions`）与同章重复短语检测。
+- **新 CLI 子命令**：新增 `cut-apply`（按删句清单安全删正文、不动控制卡）与 `cut-check`（逐字核对零新增字）；新增 `prose-metrics`（碎句率、一句话成段、叙述句均长、叙述认知词/千字、与卡和推理链重合率，支持可选 `prose_reference`）；新增 `review-diff` 与 `review-start --independent --quiet`。
+- **“少管写手”提示长度硬闸**：`rules_audit.py` 检查 `editorial/prompts/*.md` 中规划会话自写汉字上限（`limits.writer_prompt_own_cjk`，默认 200，引用块与路径不计）。
 
-- 读者节奏合同：`story.md` 新增「平台与读者节奏」，`story-init` 访谈时填写；唯一规范按合同核验开篇入戏、异常与核心设定的亮相节点和设定讲解篇幅；独立整体首读可读取 `story.md` 核对合同。未填写时不默认任何平台节奏。
-- 冷读收口：每版正文只派一次独立整体审阅和一次独立语言审阅；重开轮由主执行者复读；只改词句的语言修改不再触发新的语言审阅，避免“改稿—重开—再审”循环。语言轮可与整体轮同时派发。
-- 代派：执行者不能派发子代理时，由调度会话代派冷读与立场推演，报告存入 `.story-cache/relay/` 转交文件（审阅者可直接写入该文件）。
-- 读者节奏合同进入 plan/write/revise/review 各任务包。
-- 省 token：连续写多章时每章换新的主执行会话；优先由能直接派发子代理的主会话担任主执行者；立场推演只给选择悬而未决的角色，一般不超过三人。
-- 模型分工（可选推荐）：立场推演可用中档模型；正文写作和两轮独立审阅保留最强模型。依据是同材料对比：中档模型的推演卡与最强模型相当，但语言轮会漏 AI 痕迹；更小的模型两项都出现硬错。
-- 常驻规则体系：`worldbuilding/systems/` 标记 `context-scope: core` 的设定自动进入各章任务包。
-- 修正：人物热档不再折叠不含章号的成长弧光设计；补写型改句的 `review-finish` 报错给出处理提示；整章输出命令被管道截断时不再报 BrokenPipe；`style_guide_bytes` 上限调为 16000，使模板自身通过体检。
+### 审阅、回写与协作骨架
+- **审阅与交稿流程重构**：独立审阅先答「读者五问」并确立逻辑一票否决权；引入写前设计会、低分返工前改稿方向会、交叉逻辑核对与匿名甲乙并排盲读；`ready-chapter` 改为核验 `lint`、审阅报告文件、`feedback/` 交稿说明与控制卡合格（正文字数超长提示不硬拦）。
+- **事实回写后移与单元清理**：草稿阶段只更新 frontmatter 与 `scene-log.md`，作者明确确认时一次性回写事实源并由 `confirm-chapter` 强制校验在场人物建档与变动关键物品更新；`story-maintenance` 新增单元结束后清理压缩清单。
+- **新增标准目录与模板**：新增 `feedback/README.md`、`editorial/`（`README.md`、`prompts/README.md`、`reviews/核对提示.md`、`reviews/试读/盲读提示.md`）、`plot/logic/`、`references/style-examples/README.md` 与 `references/session-prompts.md`；`.gitignore` 将 `.story-cache/reviews/` 与 `.story-cache/logic/` 纳入版本管理实现无损跨会话交接。
+- **人设、推演与协作细化**：人物档案模板新增「人设锚点」；人物推演改为欲望与毛病驱动的活人问法；`plot-structure` 新增「规划的分寸」；`AGENTS.md` 新增选项须照实写明代价的结构化提问原则；`technique-notes.md` 收束为动作拍改稿参考；`doctor.py --template` 同步覆盖全部新目录洁净度与新配置校验。
 
 ## 2.0.0 — 2026-10-03
 
