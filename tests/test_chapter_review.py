@@ -40,6 +40,9 @@ class ChapterReviewTests(unittest.TestCase):
         }.items():
             self.stack.enter_context(mock.patch.object(self.story, name, value))
         self.record_path = self.root / ".story-cache" / "reviews" / "0001" / "record.json"
+        self.feedback = self.root / "feedback" / "0001-测试.md"
+        self.feedback.parent.mkdir(parents=True)
+        self.feedback.write_text("# 第1章读者反馈\n\n## 交稿说明\n\n- 最精彩的地方：关门那一下。\n", encoding="utf-8")
 
     def write_chapter(self, prose, status="draft", title="测试", extra=""):
         self.chapter.write_text(
@@ -104,16 +107,73 @@ class ChapterReviewTests(unittest.TestCase):
         record["findings"].append(finding)
         self.save_record(record)
 
-    def test_missing_record_blocks_check_and_confirm_without_writing(self):
+    def test_missing_record_blocks_legacy_check_without_writing(self):
         before = self.chapter.read_bytes()
-        for command in ("review_check", "confirm_chapter", "ready_chapter"):
-            with self.subTest(command=command):
-                result = self.call(command)
-                self.assertEqual(result[0], 1, result)
-                self.assertIn("缺少冷读记录", result[2])
+        result = self.call("review_check")
+        self.assertEqual(result[0], 1, result)
+        self.assertIn("缺少冷读记录", result[2])
         self.assertEqual(self.chapter.read_bytes(), before)
         self.assertFalse(self.record_path.exists())
+
+    def test_ready_requires_a_review_report_and_a_delivery_note(self):
+        before = self.chapter.read_bytes()
+        with mock.patch.object(self.story, "cmd_lint", return_value=0):
+            result = self.call("ready_chapter")
+        self.assertEqual(result[0], 1, result)
+        self.assertIn("缺独立审阅报告", result[2])
+        self.assertEqual(self.chapter.read_bytes(), before)
+        report = self.root / ".story-cache" / "reviews" / "0001" / "report-1.md"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text("# 草稿审阅\n\n## 读者五问\n\n无。\n", encoding="utf-8")
+        self.feedback.write_text("# 第1章读者反馈\n", encoding="utf-8")
+        with mock.patch.object(self.story, "cmd_lint", return_value=0):
+            result = self.call("ready_chapter")
+        self.assertEqual(result[0], 1, result)
+        self.assertIn("交稿说明", result[2])
+        self.assertEqual(self.chapter.read_bytes(), before)
+        self.feedback.write_text("# 第1章读者反馈\n\n## 交稿说明\n\n- 最没把握的地方：开门。\n", encoding="utf-8")
+        with mock.patch.object(self.story, "cmd_lint", return_value=0):
+            result = self.call("ready_chapter")
+        self.assertEqual(result[0], 0, result)
+        self.assertIn("status: 待审核", self.chapter.read_text(encoding="utf-8"))
+
+    def test_ready_only_notes_prose_over_the_chapter_length(self):
+        report = self.root / ".story-cache" / "reviews" / "0001" / "report-1.md"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text("# 草稿审阅\n\n## 读者五问\n\n无。\n", encoding="utf-8")
+        size = self.story.count_prose_words(self.original)
+        with mock.patch.object(self.story, "cmd_lint", return_value=0), \
+                mock.patch.dict(self.story.LIMIT_CONFIG, {"gates_from": 1, "chapter_max_chars": size - 1}):
+            result = self.call("ready_chapter")
+        self.assertEqual(result[0], 0, result)
+        self.assertIn("只删水", result[2])
+        self.assertIn("status: 待审核", self.chapter.read_text(encoding="utf-8"))
+
+    def test_confirm_requires_fact_writeback_for_characters_and_objects(self):
+        characters = self.root / "characters"
+        characters.mkdir()
+        state = self.root / "continuity" / "state.md"
+        state.parent.mkdir()
+        state.write_text(
+            "## 活跃物品与文书\n\n| 物品／文书 | 当前持有者 | 最后更新章节 |\n|---|---|---|\n| 毡 | 他 | 0 |\n",
+            encoding="utf-8",
+        )
+        for name, value in {
+            "CHARACTERS_DIR": characters,
+            "STATE_PATH": state,
+            "CONTINUITY_ARCHIVE": self.root / "continuity" / "archive.md",
+        }.items():
+            self.stack.enter_context(mock.patch.object(self.story, name, value))
+        self.write_chapter(self.original, extra='characters: ["甲"]\nobjects: ["毡"]\n')
+        code, _, error = self.call("confirm_chapter")
+        self.assertEqual(code, 1)
+        self.assertIn("人物「甲」还没有人物档案", error)
+        self.assertIn("物品「毡」的最后更新章节还停在 0", error)
         self.assertFalse((self.root / "chapters" / "final").exists())
+        (characters / "甲.md").write_text("---\nname: 甲\n---\n", encoding="utf-8")
+        state.write_text(state.read_text(encoding="utf-8").replace("| 0 |", "| 1 |"), encoding="utf-8")
+        self.assertEqual(self.call("confirm_chapter")[0], 0)
+        self.assertTrue(list((self.root / "chapters" / "final").rglob("*.md")))
 
     def test_start_outputs_full_clean_prose_including_reader_notes(self):
         self.write_chapter(self.original + "\n\n---\n\n注：读者需要的资料。")
@@ -276,15 +336,13 @@ class ChapterReviewTests(unittest.TestCase):
         self.finish_stage("overall")
         self.assertEqual(self.call("review_check")[0], 1)
 
-    def test_prose_change_invalidates_both_stages_and_confirm(self):
+    def test_prose_change_invalidates_both_stages(self):
         self.finish_both()
         self.write_chapter(self.original.replace("毡。", "毡子。"))
         result = self.call("review_check")
         self.assertEqual(result[0], 1)
         self.assertIn("overall 记录已过期", result[2])
         self.assertIn("language 记录已过期", result[2])
-        self.assertEqual(self.call("confirm_chapter")[0], 1)
-        self.assertFalse((self.root / "chapters" / "final").exists())
 
     def test_change_during_read_cannot_be_sealed_as_old_version(self):
         self.call("review_start", "overall")

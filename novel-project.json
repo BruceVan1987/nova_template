@@ -21,6 +21,7 @@
     "character_hot_protagonist_bytes": 8500,
     "character_hot_other_bytes": 6000,
     "card_format_from": 1,
+    "writer_prompt_own_cjk": 200,
     "gates_from": 1,
     "card_own_cjk": 2000,
     "chapter_max_chars": 0,

@@ -1599,19 +1599,39 @@ def _light_register_gate_error(chapter, prose):
     )
 
 
+def _feedback_path(chapter):
+    fm = chapter["fm"]
+    return ROOT / "feedback" / f"{fm['chapter']:04d}-{fm.get('title', '')}.md"
+
+
+def _delivery_errors(chapter):
+    """交付前的两项硬条件：有独立审阅报告，反馈文件写了交稿说明。"""
+    errors = []
+    review_dir = _review_dir(chapter)
+    has_report = review_dir.is_dir() and (
+        any(review_dir.glob("report*.md")) or (review_dir / "record.json").exists()
+    )
+    if not has_report:
+        errors.append(f"缺独立审阅报告：把审阅者的报告原文存进 {review_dir.relative_to(ROOT)}/report-<轮次>.md")
+    feedback = _feedback_path(chapter)
+    if not feedback.exists() or "交稿说明" not in feedback.read_text(encoding="utf-8"):
+        errors.append(f"{feedback.relative_to(ROOT)} 还没有交稿说明（最精彩的地方、最没把握的地方、要作者定的事）")
+    return errors
+
+
 def cmd_ready_chapter(args):
     if _reject_if_story_setup("交付待审核草稿"):
         return 2
-    # 先核对记录，再运行既有机械检查；任何失败均不改章节状态。
-    if cmd_review_check(args):
-        return 1
+    # 交付查：lint、独立审阅报告、交稿说明、控制卡、正文字数提示。任何失败均不改章节状态。
     if cmd_lint(args):
         return 1
     try:
         chapter = _review_target(args.chapter)
-        errors = _review_errors(chapter)
+        errors = _delivery_errors(chapter)
         if errors:
-            return _print_review_errors(errors)
+            for error in errors:
+                print(f"[交付未就绪] {error}", file=sys.stderr)
+            return 1
         if chapter["fm"].get("status") not in ("draft", "待审核"):
             raise ValueError("ready-chapter 仅用于未确认草稿，不能把已确认章节降级")
         act_error = control_card_act_plan_error(chapter["body"], args.chapter)
@@ -1629,7 +1649,52 @@ def cmd_ready_chapter(args):
         print(f"第 {args.chapter} 章已置为待审核；未生成正稿。")
         return 0
     except (OSError, ValueError) as exc:
-        return _print_review_errors([str(exc)])
+        print(f"[交付未就绪] {exc}", file=sys.stderr)
+        return 1
+
+
+def _fact_writeback_errors(fm):
+    """确认前核对：本章在场人物已建档，本章动过的物品已在状态表或归档里更新到本章。"""
+    errors = []
+    number = fm.get("chapter")
+    known = set()
+    for path in iter_entity_files(CHARACTERS_DIR):
+        entity, _, _ = read_doc(path)
+        known.update({entity.get("name") or path.stem, path.stem, *(entity.get("aliases") or [])})
+    for name in fm.get("characters") or []:
+        if name and name not in known:
+            errors.append(f"人物「{name}」还没有人物档案")
+    registered = {}
+    if STATE_PATH.exists():
+        _, headers, rows = _state_section_table(STATE_PATH.read_text(encoding="utf-8"), "活跃物品与文书")
+        idx_item = next((headers.index(n) for n in ("物品／文书", "物品", "物品/文书") if n in headers), None)
+        idx_last = headers.index("最后更新章节") if "最后更新章节" in headers else None
+        idx_alias = headers.index("对应 objects") if "对应 objects" in headers else None
+        if idx_item is not None and idx_last is not None:
+            for row in rows:
+                value = row[idx_last].strip()
+                last = int(value) if value.isdigit() else None
+                names = [row[idx_item].strip()]
+                if idx_alias is not None:
+                    names.extend(x.strip() for x in re.split(r"[、；;]", row[idx_alias]) if x.strip())
+                for name in names:
+                    registered[name] = last
+    archived = {}
+    if CONTINUITY_ARCHIVE.exists():
+        headers, rows = _section_table(CONTINUITY_ARCHIVE, "历史物品")
+        if headers and "物品" in headers and "最后更新章节" in headers:
+            for row in rows:
+                value = row[headers.index("最后更新章节")].strip()
+                archived[row[headers.index("物品")].strip()] = int(value) if value.isdigit() else None
+    for name in fm.get("objects") or []:
+        if not name:
+            continue
+        last = registered.get(name, archived.get(name))
+        if name not in registered and name not in archived:
+            errors.append(f"物品「{name}」不在 continuity/state.md 的活跃物品表或历史归档里")
+        elif isinstance(number, int) and (last is None or last < number):
+            errors.append(f"物品「{name}」的最后更新章节还停在 {last if last is not None else '空'}，没有更新到第{number}章")
+    return errors
 
 
 def cmd_confirm_chapter(args):
@@ -1649,9 +1714,12 @@ def cmd_confirm_chapter(args):
     c = _hydrate_chapter(matches[0])
     fm, body, text = c["fm"], c["body"], c["text"]
 
-    review_errors = _review_errors(c)
-    if review_errors:
-        return _print_review_errors(review_errors)
+    fact_errors = _fact_writeback_errors(fm)
+    if fact_errors:
+        for error in fact_errors:
+            print(f"[事实未回写] {error}", file=sys.stderr)
+        print("先按 chapter-writing 第 6 节把本章事实回写进事实源，再确认。", file=sys.stderr)
+        return 1
 
     final_path = final_chapter_path(fm)
     final_path.parent.mkdir(parents=True, exist_ok=True)
@@ -4005,7 +4073,9 @@ def cmd_lint(args):
             for message in _banned_name_hits(name, num, character_first_appearance.get(name)):
                 problems.append(f"[命名违规] {rel}：{message}")
             if name and name not in known_characters:
-                problems.append(f"[未登记人物] {rel} 引用了人物「{name}」，但 characters/ 下没有对应文件")
+                message = f"[未登记人物] {rel} 引用了人物「{name}」，但 characters/ 下没有对应文件"
+                # 事实回写推迟到作者确认时；未确认章节只提示，confirm-chapter 再强制核对。
+                (problems if fm.get("status") == "已确认" else warnings).append(message)
             elif character_scopes.get(name) == "direction-only":
                 problems.append(
                     f"[方向冷人物越界] {rel} 把「{name}」列为在场人物；"

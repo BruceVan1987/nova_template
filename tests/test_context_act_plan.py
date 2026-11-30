@@ -165,9 +165,8 @@ class ContextActPlanTests(unittest.TestCase):
         path = self.set_card("")
         original = path.read_bytes()
         stderr = io.StringIO()
-        with mock.patch.object(self.story, "cmd_review_check", return_value=0), \
-                mock.patch.object(self.story, "cmd_lint", return_value=0), \
-                mock.patch.object(self.story, "_review_errors", return_value=[]), \
+        with mock.patch.object(self.story, "cmd_lint", return_value=0), \
+                mock.patch.object(self.story, "_delivery_errors", return_value=[]), \
                 mock.patch.object(self.story, "_reject_if_story_setup", return_value=False), redirect_stderr(stderr):
             self.assertEqual(self.story.cmd_ready_chapter(SimpleNamespace(chapter=2)), 1)
         self.assertIn("逐幕安排", stderr.getvalue())

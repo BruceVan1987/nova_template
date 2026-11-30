@@ -15,8 +15,10 @@ __pycache__/
 /pdf/
 .tmp_pdftools/
 
-## 可重建的任务上下文包
-.story-cache/
+## 可重建的任务上下文包；冷读记录和写手的场面盘点入库，每轮改稿和确认可以换新会话接手
+.story-cache/*
+!.story-cache/reviews/
+!.story-cache/logic/
 
 ## 研究实验产物（含受版权保护文本的摘录与分析，不入库）
 /experiments/

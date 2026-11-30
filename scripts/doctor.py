@@ -151,11 +151,19 @@ def template_cleanliness_problems():
         "worldbuilding/systems/*.md",
         "worldbuilding/factions/*.md",
         "plot/arcs/*.md",
+        "plot/logic/*.md",
         "references/style-examples/*.md",
+        "feedback/*.md",
+        "editorial/prompts/*.md",
+        "editorial/proposals/**/*.md",
+        "editorial/materials/**/*.md",
+        "editorial/reviews/规则盘点/**/*.md",
+        "editorial/reviews/试读/*.md",
     )
+    allowed_template_files = {"_index.md", "README.md", "盲读提示.md", "核对提示.md"}
     for pattern in content_patterns:
         for path in ROOT.glob(pattern):
-            if path.name not in {"_index.md", "README.md"}:
+            if path.name not in allowed_template_files:
                 problems.append(f"模板中存在内容文件：{path.relative_to(ROOT)}")
     for path in (ROOT / "assets").rglob("*"):
         if path.is_file() and path.name != ".gitkeep":
