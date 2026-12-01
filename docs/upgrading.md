@@ -1,30 +1,46 @@
-# 从 1.1.0 升级到 2.0.0
+# 升级说明
 
-这次保留配置 schema 1，但改变了开写与交稿合同：新交付必须有完整逐幕计划，确认前必须有绑定当前版的两轮审阅记录。旧项目应按文件职责合并；bootstrap 只创建空项目。
+配置 `schema_version` 仍为 `1`。已有小说升级时按文件职责合并；`bootstrap_project.py` 只用于创建空白新项目，不能覆盖内容文件。
 
-## 合并顺序
+---
 
-1. 先保存当前 Git 状态，并备份未入库的 `.story-cache/reviews/`。在独立分支合并更新，保留可回退的升级前版本。
-2. 更新框架工具与测试：`scripts/`、`tests/`、rollback 的工具脚本。若已有本地工具修改，逐项合并。
-3. 合并工作流入口：`.cursor/skills/`、`.cursor/agents/`、`.cursor/rules/`、`.codex/agents/`；使用 Devin 时再合并 `.devin/`。保留个人平台配置与模型选择；共享 Skill 链接仍指向 `.cursor/skills/`。
-4. 对照新模板合并 `AGENTS.md`、质量规范、控制卡模板和审阅协议。质量规则只在 `references/style-guide.md` 保存；保留作品专属语域、作者边界和已确定偏好。
-5. 向配置补入缺少的 `lint` 字段并将 `template_version` 标为 `2.0.0`；保持 `mode: project`、原有预算、目标字数和体积阈值。两项新增声口检查默认关闭，按作者要求启用。
-6. 缺少 `continuity/scene-log.md` 时创建空文件。逐章经过迁入按章号的段落，当前状态仍留事实源；迁移后核对时间、知情和物件位置，不按章号机械删除重要事实。
-7. `references/voice-samples.md` 可暂时空着；需要默认声口时登记作者已确认正文的章号与起止锚句。锚句不是新的正文副本，改过源稿后重新核对。
-8. 运行 `python3 scripts/doctor.py`。处理实际失败后再恢复写作；不要为通过检查伪造事实或审阅记录。
+## 从 2.0.0 升级到 2.1.0
 
-不要覆盖 `story.md`、人物、世界、剧情、时间线、连续性状态、已有章节和作者选定的样本。空模板里的占位内容只供新项目初始化。
+2.1.0 源自长篇实战的六周复盘：规则拆分为写前标准与写后检查单、控制卡改为瘦卡场面设计并新增三道门槛、写作包大幅瘦身防剧透、交付改为独立审阅报告＋交稿说明、事实回写后移到作者确认时并由 `confirm-chapter` 强校验。
 
-## 旧章与进行中的草稿
+### 合并顺序
 
-已有确认状态不由升级自动改动，旧正稿也不批量重建。`plan`、`revise`、`review` 仍能读取旧控制卡；旧卡缺幕表时审阅报告该缺口，新开写或新交付前再补当前目标章计划。
+1. **保存现场并建升级分支**：先确认当前 Git 工作区干净，在独立分支合并更新。
+2. **更新脚本与测试**：合并 `scripts/story.py`、`scripts/rules_audit.py`、`scripts/doctor.py` 及 `tests/`。
+3. **更新 `.gitignore`**：将 `.story-cache/` 改为忽略缓存但保留 `.story-cache/reviews/` 和 `.story-cache/logic/` 入库，便于跨会话无损接手。
+4. **更新 `novel-project.json`**：
+   - 将 `template_version` 标为 `"2.1.0"`，保持 `mode: "project"`。
+   - 按当前章节进度设置新门槛切分点，避免追溯破坏已确认老章：
+     - `limits.card_format_from`：设为**下一章章号**（该章之前的旧六栏表控制卡仍兼容）。
+     - `limits.gates_from`：设为下一章章号（开启 2000 字自写上限与卡内禁心理／因果词检查）；按需设置 `chapter_max_chars`、`acts_max` 与 `acts_max_from`。
+     - `limits.style_guide_bytes` 调整为 `8000`，补充 `limits.writer_prompt_own_cjk: 200`。
+   - 在 `lint` 中按需补充 `banned_names`、`anachronisms`、`word_frequency`（空数组表示不启用）。
+5. **拆分规则单**：
+   - 将 `references/style-guide.md` 精简为 ≤10 条的**写前正面写作标准**，保留作品专属语域与作者认可的原句例子；检查 `story.md` 的「基调与文风」只指向 `references/style-guide.md`，不另列规矩条目。
+   - 新增 `references/common-errors.md`（写后检查单，≤20 条，A 栏自动检查 + B 栏对着读）。
+   - 按需同步 `references/chapter-template.md`、`references/context-reading.md`、`references/entity-templates.md`（人设锚点）、`references/technique-notes.md`、`references/session-prompts.md` 及 `references/style-examples/README.md`。
+6. **补齐协作目录与工作流入口**：
+   - 新增 `feedback/README.md`、`editorial/`（`README.md`、`prompts/README.md`、`reviews/核对提示.md`、`reviews/试读/盲读提示.md`）与 `plot/logic/`。
+   - 合并 `AGENTS.md`、`.cursor/`、`.codex/`、`.devin/`（保留作品自定义的平台配置与模型绑定）。
+7. **体检验证**：运行 `python3 scripts/doctor.py`，确认 `rules_audit`、`lint`、`context-audit` 和全部测试通过后再继续写新章。
 
-旧审阅记录缺少新绑定字段时，不编辑指纹或完成标志来兼容；对要继续交付或重新确认的当前目标章重新运行两轮审阅。已有待处理问题应完整保留和处置。纯确认只能确认当前版，不能顺手改正文。
+### 兼容说明
 
-整体首读与语言轮需要没有目标章先验的独立会话。缺少隔离执行条件时如实报告缺口，不把自查记为独立审阅。
+- 老章的六栏逐幕表在 `card_format_from` 之前继续被 `plan-check` 与 `context` 接受。
+- 旧的 `review-start` / `review-finish` / `review-check` 命令仍保留；同时 `ready-chapter` 已支持检查 `.story-cache/reviews/<四位章号>/report-*.md`（或已有 `record.json`）加 `feedback/<四位章号>-<标题>.md` 中的「交稿说明」。
+- 草稿阶段的未登记人物在 `lint` 中降为提醒，改由 `confirm-chapter` 在作者确认时强制核对建档与物品状态同步。
 
-## 升级后的首次写章
+---
 
-在授权的目标章补好本章时间范围、完整逐幕安排与场面简报，运行 `plan-check`；用 `context --out` 保存当前 write 包，读完全部材料后再落笔。事实源或控制卡变更后刷新包，不能沿用旧输出。
+## 从 1.1.0 升级到 2.0.0（历史参考）
 
-样本为空的新项目不必等到已有章节才开始。配置样本却超过预算时，缩短锚点范围或增加 `context.voice_sample_chars`；必需事实材料超预算时调整事实分层或字符预算，不静默省略。
+1. 先保存当前 Git 状态并建独立分支。
+2. 更新 `scripts/`、`tests/` 与回滚脚本；合并 `.cursor/`、`.codex/`、`.devin/` 与 `AGENTS.md`。
+3. 在 `novel-project.json` 补入 `lint` 字段并保持 `mode: "project"`。
+4. 缺少 `continuity/scene-log.md` 时创建空文件，将逐章经过迁出热事实源。
+5. 运行 `python3 scripts/doctor.py`，修复实际报错后再恢复写作。

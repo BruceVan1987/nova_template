@@ -40,12 +40,25 @@ class ChapterReviewTests(unittest.TestCase):
         }.items():
             self.stack.enter_context(mock.patch.object(self.story, name, value))
         self.record_path = self.root / ".story-cache" / "reviews" / "0001" / "record.json"
+        self.feedback = self.root / "feedback" / "0001-测试.md"
+        self.feedback.parent.mkdir(parents=True)
+        self.feedback.write_text("# 第1章读者反馈\n\n## 交稿说明\n\n- 最精彩的地方：关门那一下。\n", encoding="utf-8")
 
     def write_chapter(self, prose, status="draft", title="测试", extra=""):
         self.chapter.write_text(
             f"---\nchapter: 1\nvolume: 1\ntitle: {title}\nstatus: {status}\n"
-            f"word-count: 0\n{extra}---\n\n## 本章控制卡\n\n- 场面简报：甲想进门讨口热水，乙憋着昨夜的火不肯开门，停在门闩落下那一声。\n\n"
-            + VALID_ACT_PLAN + f"\n隐藏的控制卡材料。\n\n---\n\n{prose}\n",
+            f"word-count: 0\n{extra}---\n\n## 本章控制卡\n\n"
+            "- 本章时间范围：第一日清晨到第一日午前。\n"
+            "- 今天的危：追兵快到街口。\n"
+            "- 篇幅重心：门外对峙是重场。\n"
+            "- 人物画面：甲背着破包袱。\n\n"
+            "### 作者已定\n\n- 门最后关上。\n\n"
+            "### 规划提议\n\n- 无\n\n"
+            "### 逐幕安排\n\n"
+            "#### 第1幕 第一日清晨，门外\n\n"
+            "- 各方处境：甲想进门讨口热水，乙憋着昨夜的火。\n"
+            "- 必须发生的事：甲敲门，乙递出空碗，甲抱走毡，门重新关上。\n\n"
+            f"隐藏的控制卡材料。\n\n---\n\n{prose}\n",
             encoding="utf-8",
         )
 
@@ -94,16 +107,73 @@ class ChapterReviewTests(unittest.TestCase):
         record["findings"].append(finding)
         self.save_record(record)
 
-    def test_missing_record_blocks_check_and_confirm_without_writing(self):
+    def test_missing_record_blocks_legacy_check_without_writing(self):
         before = self.chapter.read_bytes()
-        for command in ("review_check", "confirm_chapter", "ready_chapter"):
-            with self.subTest(command=command):
-                result = self.call(command)
-                self.assertEqual(result[0], 1, result)
-                self.assertIn("缺少冷读记录", result[2])
+        result = self.call("review_check")
+        self.assertEqual(result[0], 1, result)
+        self.assertIn("缺少冷读记录", result[2])
         self.assertEqual(self.chapter.read_bytes(), before)
         self.assertFalse(self.record_path.exists())
+
+    def test_ready_requires_a_review_report_and_a_delivery_note(self):
+        before = self.chapter.read_bytes()
+        with mock.patch.object(self.story, "cmd_lint", return_value=0):
+            result = self.call("ready_chapter")
+        self.assertEqual(result[0], 1, result)
+        self.assertIn("缺独立审阅报告", result[2])
+        self.assertEqual(self.chapter.read_bytes(), before)
+        report = self.root / ".story-cache" / "reviews" / "0001" / "report-1.md"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text("# 草稿审阅\n\n## 读者五问\n\n无。\n", encoding="utf-8")
+        self.feedback.write_text("# 第1章读者反馈\n", encoding="utf-8")
+        with mock.patch.object(self.story, "cmd_lint", return_value=0):
+            result = self.call("ready_chapter")
+        self.assertEqual(result[0], 1, result)
+        self.assertIn("交稿说明", result[2])
+        self.assertEqual(self.chapter.read_bytes(), before)
+        self.feedback.write_text("# 第1章读者反馈\n\n## 交稿说明\n\n- 最没把握的地方：开门。\n", encoding="utf-8")
+        with mock.patch.object(self.story, "cmd_lint", return_value=0):
+            result = self.call("ready_chapter")
+        self.assertEqual(result[0], 0, result)
+        self.assertIn("status: 待审核", self.chapter.read_text(encoding="utf-8"))
+
+    def test_ready_only_notes_prose_over_the_chapter_length(self):
+        report = self.root / ".story-cache" / "reviews" / "0001" / "report-1.md"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        report.write_text("# 草稿审阅\n\n## 读者五问\n\n无。\n", encoding="utf-8")
+        size = self.story.count_prose_words(self.original)
+        with mock.patch.object(self.story, "cmd_lint", return_value=0), \
+                mock.patch.dict(self.story.LIMIT_CONFIG, {"gates_from": 1, "chapter_max_chars": size - 1}):
+            result = self.call("ready_chapter")
+        self.assertEqual(result[0], 0, result)
+        self.assertIn("只删水", result[2])
+        self.assertIn("status: 待审核", self.chapter.read_text(encoding="utf-8"))
+
+    def test_confirm_requires_fact_writeback_for_characters_and_objects(self):
+        characters = self.root / "characters"
+        characters.mkdir()
+        state = self.root / "continuity" / "state.md"
+        state.parent.mkdir()
+        state.write_text(
+            "## 活跃物品与文书\n\n| 物品／文书 | 当前持有者 | 最后更新章节 |\n|---|---|---|\n| 毡 | 他 | 0 |\n",
+            encoding="utf-8",
+        )
+        for name, value in {
+            "CHARACTERS_DIR": characters,
+            "STATE_PATH": state,
+            "CONTINUITY_ARCHIVE": self.root / "continuity" / "archive.md",
+        }.items():
+            self.stack.enter_context(mock.patch.object(self.story, name, value))
+        self.write_chapter(self.original, extra='characters: ["甲"]\nobjects: ["毡"]\n')
+        code, _, error = self.call("confirm_chapter")
+        self.assertEqual(code, 1)
+        self.assertIn("人物「甲」还没有人物档案", error)
+        self.assertIn("物品「毡」的最后更新章节还停在 0", error)
         self.assertFalse((self.root / "chapters" / "final").exists())
+        (characters / "甲.md").write_text("---\nname: 甲\n---\n", encoding="utf-8")
+        state.write_text(state.read_text(encoding="utf-8").replace("| 0 |", "| 1 |"), encoding="utf-8")
+        self.assertEqual(self.call("confirm_chapter")[0], 0)
+        self.assertTrue(list((self.root / "chapters" / "final").rglob("*.md")))
 
     def test_start_outputs_full_clean_prose_including_reader_notes(self):
         self.write_chapter(self.original + "\n\n---\n\n注：读者需要的资料。")
@@ -266,15 +336,13 @@ class ChapterReviewTests(unittest.TestCase):
         self.finish_stage("overall")
         self.assertEqual(self.call("review_check")[0], 1)
 
-    def test_prose_change_invalidates_both_stages_and_confirm(self):
+    def test_prose_change_invalidates_both_stages(self):
         self.finish_both()
         self.write_chapter(self.original.replace("毡。", "毡子。"))
         result = self.call("review_check")
         self.assertEqual(result[0], 1)
         self.assertIn("overall 记录已过期", result[2])
         self.assertIn("language 记录已过期", result[2])
-        self.assertEqual(self.call("confirm_chapter")[0], 1)
-        self.assertFalse((self.root / "chapters" / "final").exists())
 
     def test_change_during_read_cannot_be_sealed_as_old_version(self):
         self.call("review_start", "overall")
@@ -466,6 +534,83 @@ class ChapterReviewTests(unittest.TestCase):
         duplicate.unlink()
         self.write_chapter("")
         self.assertEqual(self.call("review_start", "overall")[0], 1)
+
+    def test_cut_check_flags_added_characters(self):
+        original = self.root / "a.md"
+        original.write_text("他走进门，坐下，喝了一口很淡的酒。", encoding="utf-8")
+        trimmed = self.root / "b.md"
+        trimmed.write_text("他走进门，喝了一口酒。", encoding="utf-8")
+        padded = self.root / "c.md"
+        padded.write_text("他走进门，慢慢喝了一口酒。", encoding="utf-8")
+        args = lambda cut: SimpleNamespace(original=str(original), cut=str(cut))
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(self.story.cmd_cut_check(args(trimmed)), 0)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(self.story.cmd_cut_check(args(padded)), 1)
+        self.assertIn("[新加] 慢慢", out.getvalue())
+
+    def test_cut_apply_deletes_listed_sentences_only_from_prose(self):
+        self.write_chapter("他抱走自己的毡。门口站了很久。\n\n她把门关上了。")
+        cuts = self.root / "cuts.md"
+        cuts.write_text("- 门口站了很久。\n", encoding="utf-8")
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(self.story.cmd_cut_apply(SimpleNamespace(draft=str(self.chapter), cuts=str(cuts))), 0)
+        text = self.chapter.read_text(encoding="utf-8")
+        self.assertNotIn("门口站了很久", text)
+        self.assertIn("隐藏的控制卡材料", text)
+        before = self.chapter.read_bytes()
+        cuts.write_text("没有这一句。\n", encoding="utf-8")
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(self.story.cmd_cut_apply(SimpleNamespace(draft=str(self.chapter), cuts=str(cuts))), 1)
+        self.assertEqual(self.chapter.read_bytes(), before)
+
+    def diff(self, base=None):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = self.story.cmd_review_diff(SimpleNamespace(chapter=1, base=base))
+        return code, stdout.getvalue(), stderr.getvalue()
+
+    def start_independent(self, stage="overall"):
+        stdout = io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+            code = self.story.cmd_review_start(
+                SimpleNamespace(chapter=1, stage=stage, independent=True))
+        self.assertEqual(code, 0)
+
+    def test_review_diff_compares_against_latest_independent_snapshot(self):
+        long_prose = "\n\n".join(f"第{i}段，他把门推开又关上，院子里的槐树落了一地叶子。" for i in range(40))
+        self.write_chapter(long_prose)
+        self.start_independent()
+        self.write_chapter(long_prose.replace("第3段，他把门推开", "第3段，她把门推开"))
+        self.call("review_start", "overall")
+        code, output, error = self.diff()
+        self.assertEqual(code, 0, error)
+        self.assertIn("局部复读", output)
+        self.assertIn("新增整段 0 段", output)
+        self.write_chapter(long_prose + "\n\n" + "\n\n".join(
+            f"新写的第{i}段，他抱着木箱从楼上跳下来，满街的人都在看。" for i in range(20)))
+        code, output, _ = self.diff()
+        self.assertIn("两轮独立审阅", output)
+        self.assertIn("新增整段 20 段", output)
+        self.assertNotIn("记录里没有独立审阅标记", output)
+
+    def test_quiet_start_prints_paths_without_prose(self):
+        stdout = io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+            code = self.story.cmd_review_start(SimpleNamespace(chapter=1, stage="overall", quiet=True))
+        self.assertEqual(code, 0)
+        self.assertIn("快照：", stdout.getvalue())
+        self.assertNotIn("她把门关上了", stdout.getvalue())
+        self.assertTrue(self.record_path.exists())
+
+    def test_review_diff_falls_back_to_earliest_snapshot_and_needs_record(self):
+        self.assertEqual(self.diff()[0], 1)
+        self.call("review_start", "overall")
+        code, output, _ = self.diff()
+        self.assertEqual(code, 0)
+        self.assertIn("记录里没有独立审阅标记", output)
+        self.assertIn("占 0.0%", output)
 
 
 if __name__ == "__main__":

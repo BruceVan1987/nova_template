@@ -70,14 +70,30 @@ class WorkflowRoundtripTests(unittest.TestCase):
         text = chapter.read_text(encoding="utf-8")
         header = text.split("## 本章控制卡", 1)[0].replace('pov: ""', 'pov: 甲').replace('characters: []', 'characters: [甲, 乙]')
         prose = "甲抱走了自己的包袱。\n\n乙把门关上了。\n"
-        chapter.write_text(header + "## 本章控制卡\n\n- 场面简报：甲敲门，乙开门后递出空碗，甲离开后门又关上了。\n\n" + VALID_ACT_PLAN + "\n隐藏的控制卡。\n\n---\n\n" + prose, encoding="utf-8")
+        card = (
+            "## 本章控制卡\n\n"
+            "- 本章时间范围：第一日清晨到第一日午前。\n"
+            "- 今天的危：午时前必须谈拢。\n"
+            "- 篇幅重心：门外开门是重场。\n"
+            "- 人物画面：甲拎着旧包袱。\n\n"
+            "### 作者已定\n\n- 乙最后把门关上。\n\n"
+            "### 规划提议\n\n- 无\n\n"
+            "### 逐幕安排\n\n"
+            "#### 第1幕 第一日清晨，门外\n\n"
+            "- 各方处境：甲在门外等回应，乙犹豫要不要开门。\n"
+            "- 必须发生的事：甲先敲门；乙开门递出空碗，甲离开后门又关上了。\n\n"
+            "隐藏的控制卡。\n\n---\n\n"
+        )
+        chapter.write_text(header + card + prose, encoding="utf-8")
         self.cli("plan-check", 1)
         receipt = self.cli("context", "--task", "write", "--chapter", 1, "--out", ".story-cache/write.md").stdout
         self.assertNotIn("逐幕安排", receipt)
         package = (self.root / ".story-cache/write.md").read_text(encoding="utf-8")
-        self.assertIn("| 1 | 第一日清晨，门外 | 甲先敲门；乙开门后才看见包袱。 |", package)
-        self.assertNotIn("知情变化与触发点", package)
-        self.assertIn("落笔前自检", package)
+        self.assertIn("甲先敲门；乙开门递出空碗，甲离开后门又关上了。", package)
+        self.assertNotIn("甲在门外等回应", package)
+        self.assertNotIn("门外开门是重场", package)
+        self.assertNotIn("## 纳入清单", package)
+        self.assertIn("# [P0] 写作标准", package)
         self.assertNotIn("# [P0] 声口样本", package)
 
         spec = importlib.util.spec_from_file_location("workflow_audit", self.root / "scripts/rules_audit.py")
@@ -92,9 +108,8 @@ class WorkflowRoundtripTests(unittest.TestCase):
         self.assertNotIn("隐藏的控制卡", exported)
         self.assertNotIn("pov:", exported)
         self.cli("ready-chapter", 1, code=1)
-        self.stage("overall")
-        self.stage("language")
-        self.cli("review-check", 1)
+        self.write(".story-cache/reviews/0001/report-1.md", "# 草稿审阅\n\n## 读者五问\n\n通过。\n")
+        self.write("feedback/0001-测试章节.md", "# 第1章读者反馈\n\n## 交稿说明\n\n- 最精彩的地方：关门。\n")
         self.cli("ready-chapter", 1)
         self.assertIn("status: 待审核", chapter.read_text(encoding="utf-8"))
         self.assertFalse(list((self.root / "chapters/final").glob("*/*.md")))

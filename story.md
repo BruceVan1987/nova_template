@@ -38,7 +38,7 @@ status: setup
 
 ## 基调与文风
 
-（待初始化）
+写法要求与全书写作标准统一写在 [`references/style-guide.md`](references/style-guide.md)，本节不另列规矩条目；人物声口写在各自 `characters/` 档案中。
 
 ## 平台与读者节奏
 

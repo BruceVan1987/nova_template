@@ -1,6 +1,6 @@
 # 长篇小说写作框架
 
-版本 **2.0.0**。这是一个没有故事内容的 Markdown + Git 工作区：人物、世界、剧情和章节由作者在新项目中确定。模板提供事实分层、按任务装配上下文、草稿审阅记录和确认边界；题材与声口由 `story-init` 和 `story.md` 确定。
+版本 **2.1.0**。这是一个没有故事内容的 Markdown + Git 工作区：人物、世界、剧情和章节由作者在新项目中确定。模板提供事实分层、防剧透上下文装配、写前／写后规则两层分治、瘦卡场面设计、独立盲读与作者确认门禁；题材与声口由 `story-init` 和 `story.md` 确定。
 
 ## 创建新项目
 
@@ -16,65 +16,92 @@ python3 packaging/novel-project-bootstrap/scripts/bootstrap_project.py /absolute
 
 | 路径 | 用途 |
 |---|---|
-| `story.md` | 题材、视角、基调和作品边界 |
-| `characters/`、`worldbuilding/`、`glossary/` | 人物、世界与名词的结构化事实 |
-| `plot/`、`plot/timeline.md` | 大纲、单元方向、时间与消息排程 |
-| `continuity/state.md` | 当前人物、物品和知情状态 |
+| `story.md` | 题材、视角、世界／时代边界与「平台与读者节奏」 |
+| `characters/`、`worldbuilding/`、`glossary/` | 人物（含人设锚点）、世界（支持 `triggers` 按需载入）与专有名词 |
+| `plot/`、`plot/timeline.md`、`plot/logic/` | 大纲、单元方向、时间线与大场面规划推理链（写手不读） |
+| `continuity/state.md` | 当前人物、物品和知情状态（仅记后文会用到的） |
 | `continuity/relationships.md` | 按章节区间保存关系阶段与表达方式 |
 | `continuity/scene-log.md` | 逐章经过、旁听者与执行账；开写不加载 |
-| `continuity/promises/`、`questions/`、`archive/` | 活跃线索与定向读取的历史 |
-| `chapters/drafts/` | 元数据、控制卡和正文的唯一编辑源 |
-| `chapters/final/` | 作者确认后由脚本生成的纯正文 |
-| `references/style-guide.md` | 正文质量的唯一规范，按作品要求调整 |
-| `references/voice-samples.md` | 可选的已确认正文锚点；不复制另一份正文 |
-| `novel-project.json` | 版本、字符预算、体积阈值与可选检查配置 |
-| `.cursor/skills/`、`.cursor/agents/` | 共用工作流与角色说明 |
+| `continuity/promises/`、`questions/`、`archive/` | 活跃线索（规划时按“下一核验”到期自动召回）与定向读取的历史 |
+| `chapters/drafts/` | 元数据、瘦卡控制卡和正文的唯一编辑源 |
+| `chapters/final/` | 作者确认后由 `confirm-chapter` 生成的纯正文 |
+| `references/style-guide.md` | 写前正面写作标准（≤10 条），写包／改包整份置尾 |
+| `references/common-errors.md` | 写后检查单（≤20 条，A 栏自动检查 + B 栏对着读），写手提示不放 |
+| `references/style-examples/` | 按场面拆分的写法样例目录，写作包按需 `--include` |
+| `references/voice-samples.md` | 可选的已确认正文锚点，默认不进写作包；按需 `--voice-chapter` 或 `--include` |
+| `references/session-prompts.md` | 写章、外部写手、换会话接手与就地确认提示模板 |
+| `feedback/` | 每章交稿说明（最精彩／最没把握／要作者定）与作者读稿意见归档 |
+| `editorial/` | 设计会与改稿方向会提案、受字数审计的写手提示归档、逻辑核对与盲读提示模板 |
+| `novel-project.json` | 版本、字符预算、控制卡门槛与可配置 `lint` 规则 |
+| `.cursor/skills/`、`.cursor/agents/` | 共用工作流与角色说明（Codex / Devin 复用同一份定义） |
 
-正文保存实际场面，写作时的设定与当前状态从结构化事实源取得；不能用旧聊天记忆补设定。流程检查与审阅记录不能证明小说质量，正文证据仍按唯一规范判断。
+正文保存实际场面，写作时的设定与当前状态从结构化事实源取得；不能用旧聊天记忆补设定。流程检查不能证明小说质量，好不好按写作标准和作者读稿判断。
 
-## 写章与交稿
+## 写章、审阅与确认
 
-作者明确要求写指定章且单元方向已锁定时，执行者自行完成控制卡与交稿流程；只要求先看卡时，在卡交付后停止。只推进已授权的章数。
+控制卡由规划会话和作者定好，作者明确说开写才写正文；一章一个写作会话做到底，只推进已授权的章数。
 
 ```bash
 python3 scripts/story.py new-chapter 1 章节标题
 python3 scripts/story.py context --task plan --chapter 1 --out .story-cache/context/plan-1.md
-# 填好本章控制卡、时间范围和逐幕安排后：
+# 按 references/chapter-template.md 填好控制卡（场面设计，区分「作者已定」与「规划提议」）后：
 python3 scripts/story.py plan-check 1
 python3 scripts/story.py context --task write --chapter 1 --out .story-cache/context/write-1.md
 ```
 
-`new-chapter` 的第一个参数是卷号，章号自动生成。按 [完整读取协议](references/context-reading.md) 分段读完文件；生成回执不等于已读取。必须材料超预算时明确失败，不能略过后凭记忆写。正文由一个执行者串行处理；可选 `chapter-drafter` 接收保存的 write 包和目标章路径。
-
-正文写完后按 [交稿流程](references/chapter-review-workflow.md) 分开整体首读、事实核对与语言冷读：
+- `new-chapter` 第一个参数是卷号，章号自动生成。按 [完整读取协议](references/context-reading.md) 分段读完上下文包；生成回执不等于已读取。
+- `write` 包自动精简防剧透：只带命名规范、本章人物正向卡（隐藏「目标与动机」）、在场人物状态、按控制卡 `triggers` 命中的规则体系、直连地点、上章结尾、写手版控制卡（隐藏「各方处境」「篇幅重心」）和末尾的写作标准；不带 `story.md`、时间线、关系卡、伏笔表、卷纲和纳入清单。
+- 写手落笔前先盘场面写入 `.story-cache/logic/<四位章号>.md`，写完按写作标准自己删一遍，再按 [交稿流程](references/chapter-review-workflow.md) 派一道独立审阅：
 
 ```bash
-python3 scripts/story.py review-text 1
-python3 scripts/story.py review-start 1 --stage overall
-# 独立整体首读并按协议填写本轮 notes 和 findings
-python3 scripts/story.py review-finish 1 --stage overall
-python3 scripts/story.py context --task review --chapter 1 --out .story-cache/context/review-1.md
-# 主执行者核对事实；若改正文，重开受影响的审阅轮
-python3 scripts/story.py review-start 1 --stage language
-# 独立语言冷读并按协议处置意见
-python3 scripts/story.py review-finish 1 --stage language
-python3 scripts/story.py review-check 1
+mkdir -p .story-cache/reviews/0001
+python3 scripts/story.py review-text 1 > .story-cache/reviews/0001/snapshot.md
+# 独立审阅者只读快照、写作标准、主角及常驻视角人物档案（及读者节奏合同），先答读者五问
+# 报告存为 .story-cache/reviews/0001/report-1.md；在 feedback/0001-章节标题.md 写交稿说明
+python3 scripts/story.py wordcount --write
 python3 scripts/story.py ready-chapter 1
 ```
 
-独立首读者只接收当前轮的精确正文快照与规范；控制卡、摘要、角色推演和预期结论不能进入隔离输入。记录与正文、标题及质量规范指纹绑定，修改后旧记录不能直接放行。`ready-chapter` 只置为待审核；作者明确确认后再运行：
+- `ready-chapter` 校验 `lint`、审阅报告存在、`feedback/` 交稿说明已写、控制卡合格与可选声口门槛；通过后置为 `待审核`，不生成正稿。
+- 草稿阶段只填本章 frontmatter 和 `continuity/scene-log.md`；**作者明确确认后**，在前台会话把确认版事实一次性回写进事实源，再运行：
 
 ```bash
 python3 scripts/story.py confirm-chapter 1
 ```
 
-不手工编辑正稿。纯确认不启动改稿；发现当前版问题时，报告后按新的修改授权处理。
+`confirm-chapter` 会强制核对本章在场人物已建档、变动关键物品已在状态表或归档更新到本章；不手工编辑 `chapters/final/`。
 
-## 可配置的检查
+## 辅助工具命令
 
-默认字符预算为 35000；在 `novel-project.json` 调整。`lint.name_shorthand` 默认空表，可按项目登记控制卡和事实材料中的单字简称；不扫描正文。
+```bash
+# 交稿比数：对比最近三章已确认章的碎句率、一句话成段、叙述句均长、叙述认知词密度与重合率
+python3 scripts/story.py prose-metrics 1
 
-`lint.light_register.enabled` 和 `lint.bare_dialogue.enabled` 默认关闭。作者选择相应声口后可启用轻度书面词或纯对白段提醒；前者支持自定 `pattern`、提醒密度与交付阈值，语言轮可引用原句记录有理由的保留。详细用法见 [质量规范](references/style-guide.md#可配置的声口检查)。模板不固定各书的文体或冲突强度。
+# 纯删水安全流水线：按“一行一句原句照抄”的删句清单删正文（不动控制卡），再核对零新增字
+python3 scripts/story.py cut-apply chapters/drafts/卷一/0001-章节标题.md cuts.md
+python3 scripts/story.py cut-check before.md after.md
+
+# 改动分级参考（若使用 review-start --independent --quiet 记录快照）：对比改动比例
+python3 scripts/story.py review-diff 1
+```
+
+## 可配置的检查与门槛
+
+所有项目级配置集中在 `novel-project.json`：
+
+- **控制卡与提示门槛（`limits`）**：
+  - `card_format_from`：从第几章起强制场面设计控制卡（新项目默认 `1`，老项目可设为切分章号以兼容旧六栏表）。
+  - `gates_from`、`card_own_cjk`：从第几章起在 `plan-check` 拦截控制卡自写超字数（默认 2000 汉字，`>` 引用块原话不计）和心理／因果词。
+  - `acts_max`、`acts_max_from`：可选的单章最大幕数上限（默认 `0` 不限）。
+  - `chapter_max_chars`：可选的单章篇幅参考值（默认 `0` 不限；配置后 `ready-chapter` 超长只提示不硬拦）。
+  - `writer_prompt_own_cjk`：`editorial/prompts/*.md` 中规划会话自写字数上限（默认 `200`，`rules_audit.py` 自动检查）。
+- **文风与一致性检查（`lint`）**：
+  - `name_shorthand`：登记控制卡与事实材料里的单字简称（不扫正文）。
+  - `banned_names`：按 `from_chapter`（仅查首次出场）和 `allowed` 例外白名单拦截违规新起人名。
+  - `anachronisms`：可配置的时代／世界观禁词表，支持 `scope: "narration"` 只查旁白放行对白。
+  - `word_frequency`：可配置的口头禅／高频梗单章上限告警与修改建议。
+  - `light_register`、`bare_dialogue`：默认关闭，按作品语域启用；`empty_emphasis`（空强调句）、`static_reactions`（静态反应重复）、否定式反应密度和同章重复短语默认开启，均可按需自定义 `pattern` 或关闭。
+- **可选参照基线（`prose_reference`）**：可在项目中可选填入参照碎句率与叙述句均长，供 `prose-metrics` 输出对照行。
 
 ## 维护与验证
 
@@ -86,9 +113,9 @@ python3 scripts/story.py compile --out manuscript.md
 python3 scripts/doctor.py --template
 ```
 
-进入小说项目后运行不带 `--template` 的体检。doctor 包含语法、测试、lint、context-audit、rules-audit 和配置检查；模板模式另查是否混入故事内容。CI 配置 Python 3.9、3.11、3.13。
+进入实际小说项目后运行不带 `--template` 的 `python3 scripts/doctor.py`。`doctor` 包含语法、单元测试、`lint`、`context-audit`、`rules_audit` 和配置检查；`--template` 另查模板洁净度。CI 覆盖 Python 3.9、3.11、3.13。
 
-`.story-cache/` 不入库。元数据目录和任务包可以重建；`reviews/` 中的记录与快照应随工作区保留或备份，缺失时按协议重新审阅，不能补造完成标志。
+`.story-cache/` 里的临时上下文包与元数据缓存不入库；`.story-cache/reviews/`（审阅报告与快照）和 `.story-cache/logic/`（写手场面盘点）随仓库入库，支持换会话凭文件无损接手。
 
 平台入口见 [Cursor / Codex / Devin 适配说明](docs/platform-adapters.md)，版本变化见 [CHANGELOG](CHANGELOG.md)，既有项目合并见 [升级说明](docs/upgrading.md)。[扩展性评估](docs/scalability-assessment.md) 保留历史性能基线。
 

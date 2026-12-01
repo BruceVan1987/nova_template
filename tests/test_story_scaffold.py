@@ -178,13 +178,11 @@ class EmptyScaffoldTests(unittest.TestCase):
     def test_write_quality_view_contains_executable_prose_contract(self):
         story = load_story_module()
         view = story._quality_rules_view("write")
-        self.assertIn("现代标准汉语句法", view)
-        self.assertIn("省略号只表示真正的迟疑", view)
-        self.assertIn("人物不只在开口时存在", view)
-        self.assertIn("情绪释放服从处境", view)
-        self.assertIn("控制卡、章纲和状态文件只提供因果", view)
-        self.assertNotIn("## 6. 高频 AI 痕迹", view)
-        self.assertNotIn("落笔前自检", view)
+        self.assertIn("卡要瘦，设计照写", view)
+        self.assertIn("情绪落在手上", view)
+        self.assertIn("信息直说，意思留白", view)
+        self.assertIn("禁止先预告", view)
+        self.assertIn("读者五问", view)
 
     def test_prose_lint_separates_hard_leaks_from_style_risks(self):
         story = load_story_module()
@@ -216,6 +214,61 @@ class EmptyScaffoldTests(unittest.TestCase):
         self.assertEqual(story.find_prose_style_issues(body), [])
         self.assertEqual(story.find_prose_style_warnings(body), [])
 
+    def test_anachronisms_respect_narration_scope_and_status(self):
+        from unittest import mock
+        story = load_story_module()
+        config = {"anachronisms": [
+            {"pattern": "折扇", "reason": "时代不符"},
+            {"pattern": "旱烟", "scope": "narration", "reason": "旁白禁用"},
+        ]}
+        body = "---\n\n他摇着折扇，蹲着抽旱烟。\n\n“来口旱烟？”甲问。\n"
+        with mock.patch.object(story, "LINT_CONFIG", config):
+            warnings = [w for w in story.find_prose_style_warnings(body) if w[1] == "时代禁词"]
+            self.assertEqual(len(warnings), 1)
+            self.assertIn("2处", warnings[0][2])
+            confirmed = [w[1] for w in story.find_prose_style_warnings(body, status="已确认")]
+            self.assertNotIn("时代禁词", confirmed)
+        with mock.patch.object(story, "LINT_CONFIG", {}):
+            self.assertNotIn("时代禁词", [w[1] for w in story.find_prose_style_warnings(body)])
+
+    def test_word_frequency_rules_count_across_chapter(self):
+        from unittest import mock
+        story = load_story_module()
+        config = {"word_frequency": [
+            {"label": "惯用词超量", "pattern": "半步|半寸", "max": 2},
+            {"label": "高频梗偏多", "pattern": "旧城", "max": 1, "scope": "narration"},
+        ]}
+        body = "---\n\n他往前挪了半步。\n\n她退了半步，又偏了半寸。\n\n“这要搁旧城。”甲说。\n\n旧城的雨。\n"
+        with mock.patch.object(story, "LINT_CONFIG", config):
+            labels = [w[1] for w in story.find_prose_style_warnings(body)]
+            self.assertIn("惯用词超量", labels)
+            self.assertNotIn("高频梗偏多", labels)
+        with mock.patch.object(story, "LINT_CONFIG", {}):
+            self.assertNotIn("惯用词超量", [w[1] for w in story.find_prose_style_warnings(body)])
+
+    def test_static_reaction_repeats_counted_in_narration(self):
+        story = load_story_module()
+        dense = "---\n\n他僵在原地。\n\n她一动不动。\n\n姑娘们落下泪来。\n"
+        self.assertIn("静态反应重复", [w[1] for w in story.find_prose_style_warnings(dense)])
+        quoted = "---\n\n“别一动不动。”\n\n“你僵住了？”\n\n“别落泪。”\n"
+        self.assertNotIn("静态反应重复", [w[1] for w in story.find_prose_style_warnings(quoted)])
+
+    def test_repeated_phrase_in_chapter_is_flagged_once_merged(self):
+        story = load_story_module()
+        body = "---\n\n她凑过来抽了抽鼻子，问他喝了什么。\n\n风从门外吹进来。\n\n她又抽了抽鼻子，皱起眉。\n"
+        warnings = [w for w in story.find_prose_style_warnings(body) if w[1] == "同章重复短语"]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("抽了抽鼻子", warnings[0][2])
+        objects = "---\n\n青釉小扁罐搁在案上。\n\n他把青釉小扁罐揣进怀里。\n"
+        self.assertNotIn("同章重复短语", [w[1] for w in story.find_prose_style_warnings(objects)])
+
+    def test_negated_reaction_density_warns_only_in_narration(self):
+        story = load_story_module()
+        dense = "---\n\n他没说话。她没回头。\n"
+        self.assertIn("否定式反应密度", [w[1] for w in story.find_prose_style_warnings(dense)])
+        quoted = "---\n\n“他没说话，也没回头。”\n"
+        self.assertNotIn("否定式反应密度", [w[1] for w in story.find_prose_style_warnings(quoted)])
+
 
 
 
@@ -241,7 +294,7 @@ class EmptyScaffoldTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("只有 references/style-guide.md 一个事实源", result.stdout)
+        self.assertIn("写法只有 references/style-guide.md（写作标准）一份", result.stdout)
         self.assertIn("章节正文只能串行生成", result.stdout)
 
     def test_audience_audit_accepts_explicit_terms(self):
@@ -260,6 +313,25 @@ class EmptyScaffoldTests(unittest.TestCase):
             )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("[机密代号]", result.stdout)
+
+
+class EmptyEmphasisLintTests(unittest.TestCase):
+    def test_empty_emphasis_pattern_hits_and_spares_ordinary_clauses(self):
+        import re
+        story = load_story_module()
+        pat = re.compile(story.PROSE_EMPTY_EMPHASIS_DEFAULT)
+        self.assertTrue(pat.search("棚里连根草都没有"))
+        self.assertTrue(pat.search("他半句解释也没有"))
+        self.assertTrue(pat.search("屋里谁也没出声"))
+        self.assertFalse(pat.search("他把半块饼递了过去"))
+        self.assertFalse(pat.search("惦记了半天也没吃着的饼"))
+        self.assertFalse(pat.search("一把谁也没见过的旧琴"))
+        self.assertFalse(pat.search("一下午都没换过姿势"))
+        self.assertTrue(pat.search("他一句话也没说"))
+        self.assertTrue(pat.search("别说血迹，连半滴水都没溅上来"))
+        self.assertTrue(pat.search("额头上汗都没出几颗"))
+        self.assertTrue(pat.search("他压根没看茶碗"))
+        self.assertTrue(story.PROSE_NEGATED_REACTION_RE.search("念珠纹丝不动"))
 
 
 if __name__ == "__main__":

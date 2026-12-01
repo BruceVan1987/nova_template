@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "template_version": "2.0.0",
+  "template_version": "2.1.0",
   "mode": "template",
   "context": {
     "default_max_chars": 35000,
@@ -14,20 +14,28 @@
     "state_bytes": 15000,
     "promises_bytes": 10000,
     "questions_bytes": 6000,
-    "style_guide_bytes": 16000,
+    "style_guide_bytes": 8000,
     "core_total_bytes": 50000,
     "character_source_protagonist_bytes": 12000,
     "character_source_other_bytes": 10000,
     "character_hot_protagonist_bytes": 8500,
     "character_hot_other_bytes": 6000,
-    "act_cell_chars": 120,
-    "card_write_view_ratio": 0.25
+    "card_format_from": 1,
+    "writer_prompt_own_cjk": 200,
+    "gates_from": 1,
+    "card_own_cjk": 2000,
+    "chapter_max_chars": 0,
+    "acts_max": 0,
+    "acts_max_from": 0
   },
   "writing": {
     "target_total_words": 0
   },
   "lint": {
     "name_shorthand": [],
+    "banned_names": [],
+    "anachronisms": [],
+    "word_frequency": [],
     "character_entry_warn_chars": 300,
     "light_register": {
       "enabled": false,
