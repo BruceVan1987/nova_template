@@ -44,7 +44,7 @@
 4. 只读审阅：项目级 `draft-reviewer`，按 `references/draft-review-protocol.md`。
 5. 按意见改稿、修连续性或修已确认章节：`revision-continuity`。
    - 作者读稿意见写在 `feedback/<四位章号>-<标题>.md`，逐条接受或打回（打回写理由）；流程见 `feedback/README.md`。
-   - 会话分工：一章一个写作会话，从开写一直负责到这一章确认，各轮改稿也在这个会话里做；上下文实在太大时才换新会话。模板见 `references/session-prompts.md`。
+   - 会话分工：一章一个写作会话，从开写一直负责到这一章确认，各轮改稿也在这个会话里做；上下文实在太大时才换新会话。模板见 `references/session-prompts.md`；多模型分岗时整套提示流程见 `references/prompt-flow.md`。
 6. 作者明确确认章节：在前台会话里按 `story-maintenance` 回写事实并运行 `confirm-chapter`；subagent 不得确认。
 7. 统计、索引和导出：`story-maintenance` 或 `scripts/story.py` 对应命令。
 8. 剧情分支整体回滚：仅在作者明确授权回滚点后使用 `story-branch-rollback`。

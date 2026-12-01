@@ -30,6 +30,7 @@ python3 packaging/novel-project-bootstrap/scripts/bootstrap_project.py /absolute
 | `references/style-examples/` | 按场面拆分的写法样例目录，写作包按需 `--include` |
 | `references/voice-samples.md` | 可选的已确认正文锚点，默认不进写作包；按需 `--voice-chapter` 或 `--include` |
 | `references/session-prompts.md` | 写章、外部写手、换会话接手与就地确认提示模板 |
+| `references/prompt-flow.md` | 一章从开卡到确认的整套提示流程（岗位、每步提示、过关条件），以及润句、全书切章、挪章尾切口三套批量配方 |
 | `feedback/` | 每章交稿说明（最精彩／最没把握／要作者定）与作者读稿意见归档 |
 | `editorial/` | 设计会与改稿方向会提案、受字数审计的写手提示归档、逻辑核对与盲读提示模板 |
 | `novel-project.json` | 版本、字符预算、控制卡门槛与可配置 `lint` 规则 |
