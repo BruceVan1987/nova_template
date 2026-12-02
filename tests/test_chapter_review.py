@@ -655,6 +655,19 @@ class SentDiffAndPromptRenderTests(unittest.TestCase):
         self.assertIn("`https://a/b`", text)
         self.assertNotIn("model: x", text)
 
+    def test_prompt_render_absolutizes_root_level_files_that_exist(self):
+        (self.root / "story.md").write_text("合同\n", encoding="utf-8")
+        prompt = self.root / "p2.md"
+        prompt.write_text("读 `story.md` 和 `README`，场间用 `***`。\n", encoding="utf-8")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = self.story.cmd_prompt_render(SimpleNamespace(prompt=str(prompt), root=str(self.root), out=None))
+        self.assertEqual(code, 0)
+        text = out.getvalue()
+        self.assertIn(f"`{self.root.resolve() / 'story.md'}`", text)
+        self.assertIn("`README`", text)
+        self.assertIn("`***`", text)
+
     def test_prompt_render_refuses_prompts_over_the_own_text_limit(self):
         prompt = self.root / "long.md"
         prompt.write_text("写" * 50 + "\n\n> " + "原话" * 100 + "\n", encoding="utf-8")

@@ -37,7 +37,17 @@ class NamingRulesTests(unittest.TestCase):
         self.assertTrue(self.hits("五娘子", 33, 33))
 
     def test_naming_table_excerpt_skips_empty_template_and_reads_filled_rows(self):
-        self.assertEqual(self.story._naming_rules_excerpt(), "")
+        with tempfile.TemporaryDirectory() as directory:
+            empty = Path(directory) / "empty-naming.md"
+            empty.write_text(
+                "# 命名规范\n\n## 人物命名\n\n"
+                "| 文化／地区／族群 | 命名结构 | 示例 | 禁用或避讳 |\n"
+                "|---|---|---|---|\n"
+                "| _(暂无)_ | | | |\n",
+                encoding="utf-8",
+            )
+            with mock.patch.object(self.story, "NAMING_PATH", empty):
+                self.assertEqual(self.story._naming_rules_excerpt(), "")
         with tempfile.TemporaryDirectory() as directory:
             naming = Path(directory) / "naming-conventions.md"
             naming.write_text(

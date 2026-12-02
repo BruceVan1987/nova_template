@@ -1572,7 +1572,7 @@ def _prompt_own_hanzi(text):
 def cmd_prompt_render(args):
     """取出 editorial/prompts/ 里存档的提示正文，反引号里的相对路径换成 --root 下的绝对路径。
 
-    只换含“/”、不含空白、不是网址也不是绝对路径的反引号内容；`***` 这类不是路径的原样留。
+    只换含“/”或在 --root 下确有其文件（如 `story.md`）、不含空白、不是网址也不是绝对路径的反引号内容；`***` 这类不是路径的原样留。
     自写汉字超过 limits.writer_prompt_own_cjk 就报错、不输出。
     """
     try:
@@ -1590,7 +1590,9 @@ def cmd_prompt_render(args):
 
     def absolutize(match):
         inner = match.group(1)
-        if "/" not in inner or inner.startswith(("/", "~")) or "://" in inner or re.search(r"\s", inner):
+        if inner.startswith(("/", "~")) or "://" in inner or re.search(r"\s", inner):
+            return match.group(0)
+        if "/" not in inner and not (root / inner).is_file():
             return match.group(0)
         return f"`{root / inner}`"
 
