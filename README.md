@@ -82,6 +82,15 @@ python3 scripts/story.py prose-metrics 1
 python3 scripts/story.py cut-apply chapters/drafts/卷一/0001-章节标题.md cuts.md
 python3 scripts/story.py cut-check before.md after.md
 
+# 按句比两稿：原样保留率与改、删、加的句子（润句对照、作者手改复盘、比稿）
+python3 scripts/story.py sent-diff 旧稿.md 新稿.md
+
+# 取出存档的提示正文，反引号里的相对路径换成外部模型工作区的绝对路径，并查自写字数
+python3 scripts/story.py prompt-render editorial/prompts/0001-写稿-writer.md --root /path/to/workspace
+
+# lint 默认不列已确认章节的文风提示；要看加 --all-prose
+python3 scripts/story.py lint --all-prose
+
 # 改动分级参考（若使用 review-start --independent --quiet 记录快照）：对比改动比例
 python3 scripts/story.py review-diff 1
 ```

@@ -34,7 +34,7 @@
 
 ### 作者确认后（规则沉淀）
 
-1. 将作者手改导成 diff（`git show <提交> -- chapters/drafts/`），连同本章 `feedback/` 中的作者意见一起复盘，提炼作者真正想要的方向。
+1. 将作者手改导成 diff（`git show <提交> -- chapters/drafts/`，或用 `python3 scripts/story.py sent-diff <交稿版> <作者改过的版本>` 按句列出），连同本章 `feedback/` 中的作者意见一起复盘，提炼作者真正想要的方向。
 2. 新毛病先并进 [`common-errors.md`](common-errors.md)（≤20 条），能机械匹配的进 `novel-project.json` 的 `lint`；只有写歪了改词补不回来、又跨章复发的，才升进 [`style-guide.md`](style-guide.md)（≤10 条，加一条就合并或删一条）。
 3. 每十章左右统一盘点一次规则单，报告存 `editorial/reviews/规则盘点/`。
 

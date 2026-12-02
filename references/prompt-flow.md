@@ -22,12 +22,13 @@
 - 给外部模型单独检出一份干净的工作区（例如 `git worktree` 或另一份 clone），只把这份目录设为信任工作区。
 - 权限只开一项：写指定的输出文件；禁掉执行命令、读写网址。不加“跳过权限确认”一类开关。
 - 有的 CLI 不能列目录：提示里把要读的每个文件路径写全。
-- 提示正文先存进 [`editorial/prompts/`](../editorial/prompts/README.md)，再从文件里取出来发；规划会话自写部分不超过 `limits.writer_prompt_own_cjk`。
+- 提示正文先存进 [`editorial/prompts/`](../editorial/prompts/README.md)，再用 `python3 scripts/story.py prompt-render <提示文件> --root <外部工作区>` 取出来发：它去掉 frontmatter，把反引号里的相对路径换成工作区里的绝对路径（`***` 这类不是路径的不动），自写部分超过 `limits.writer_prompt_own_cjk` 就报错。
 - 写正文是串行临界区：同一时刻只有一个模型在写或改正文。设计会、核对、盲读、杂活可以并行。
 
 Antigravity CLI 的例子（`$W` 是外部模型的工作区，`$OUT` 是输出文件）：
 
 ```bash
+PROMPT=$(python3 scripts/story.py prompt-render editorial/prompts/<提示文件> --root "$W")
 agy -p="$PROMPT" --model <模型> \
   --settings "{\"permissions\":{\"allow\":[\"write_file($OUT)\"],\"deny\":[\"command(*)\",\"read_url(*)\",\"execute_url(*)\"]},\"trustedWorkspaces\":[\"$W\"]}" \
   --print-timeout 0 --output-format text > run.log 2> run.err
@@ -93,7 +94,7 @@ agy -p="$PROMPT" --model <模型> \
 
 ## 第9步 交作者
 
-稿子、全部报告、责编意见单一起给作者；分数照实报，扣分落在哪里、哪些是设计带来的也照实说。作者手改的地方照收，不再改回去。
+稿子、全部报告、责编意见单一起给作者；分数照实报，扣分落在哪里、哪些是设计带来的也照实说。作者手改的地方照收，不再改回去；复盘作者手改时，用 `sent-diff` 比交稿版和作者改过的版本，看他改了哪些句子。
 
 ## 第10步 确认（作者明确说确认时）
 
@@ -111,7 +112,7 @@ agy -p="$PROMPT" --model <模型> \
 
 > 这是《<书名>》第<N>章《<标题>》的定稿 `<定稿路径>`。逐句过一遍：只在原句上改，让表述更顺、逻辑更清楚；不加情节、不加描写、不加台词，读得通的句子原样留，改完的字数不超过原稿。口风照写作标准 `references/style-guide.md`。只写正文，写进 `<输出路径>`，只写这一个文件。
 
-2. 按句对齐原稿和润句稿，列出改动清单，交杂活助手挑改坏的：
+2. 用 `python3 scripts/story.py sent-diff <原稿> <润句稿>` 按句对齐，列出改动清单，交杂活助手挑改坏的：
 
 > 这是一章小说润句前后的逐句改动清单 `<清单路径>`（每条“原”是原句，“新”是润过的句子），原文在 `<原稿路径>`。润句只许在原句上让表述更顺、逻辑更清楚。挑出改坏了的：丢了具体细节或画面、改了意思或事实、丢了前后照应、主语丢了读不清、口气变平淡。只挑这些。输出 JSON 列表，每项 {"new": 新句原样照抄, "old": 原句原样照抄, "why": 十个字以内}；没有就输出 []。
 

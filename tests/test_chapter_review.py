@@ -615,3 +615,59 @@ class ChapterReviewTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SentDiffAndPromptRenderTests(unittest.TestCase):
+    def setUp(self):
+        self.story = load_story_module()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_sent_diff_counts_kept_sentences_and_lists_changes(self):
+        old = self.root / "old.md"
+        old.write_text("# 第1章 雨\n\n他走进门。她没抬头。\n\n***\n\n雨下大了。\n", encoding="utf-8")
+        new = self.root / "new.md"
+        new.write_text("他走进门。她低着头。\n\n雨下大了。\n", encoding="utf-8")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = self.story.cmd_sent_diff(SimpleNamespace(old=str(old), new=str(new), summary=False))
+        self.assertEqual(code, 0)
+        text = out.getvalue()
+        self.assertIn("原样保留 2 句（66%）", text)
+        self.assertIn("【改】旧：她没抬头。", text)
+        self.assertIn("新：她低着头。", text)
+        self.assertNotIn("***", text)
+
+    def test_prompt_render_absolutizes_paths_only(self):
+        prompt = self.root / "p.md"
+        prompt.write_text("---\nmodel: x\n---\n\n读 `chapters/drafts/卷一/0001-雨.md`，场间用 `***`，见 `https://a/b`，写进 `.story-cache/out.md`。\n", encoding="utf-8")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = self.story.cmd_prompt_render(SimpleNamespace(prompt=str(prompt), root="/ws", out=None))
+        self.assertEqual(code, 0)
+        text = out.getvalue()
+        self.assertIn("`/ws/chapters/drafts/卷一/0001-雨.md`", text)
+        self.assertIn("`/ws/.story-cache/out.md`", text)
+        self.assertIn("`***`", text)
+        self.assertIn("`https://a/b`", text)
+        self.assertNotIn("model: x", text)
+
+    def test_prompt_render_refuses_prompts_over_the_own_text_limit(self):
+        prompt = self.root / "long.md"
+        prompt.write_text("写" * 50 + "\n\n> " + "原话" * 100 + "\n", encoding="utf-8")
+        with mock.patch.dict(self.story.LIMIT_CONFIG, {"writer_prompt_own_cjk": 40}):
+            with redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+                self.assertEqual(self.story.cmd_prompt_render(SimpleNamespace(prompt=str(prompt), root=None, out=None)), 1)
+        with mock.patch.dict(self.story.LIMIT_CONFIG, {"writer_prompt_own_cjk": 60}):
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(self.story.cmd_prompt_render(SimpleNamespace(prompt=str(prompt), root=None, out=None)), 0)
+
+    def test_confirmed_chapter_prose_hints_hidden_unless_all_prose(self):
+        visible = self.story._prose_warnings_visible
+        self.assertTrue(visible({"status": "draft"}, SimpleNamespace()))
+        self.assertTrue(visible({"status": "待审核"}, SimpleNamespace(all_prose=False)))
+        self.assertFalse(visible({"status": "已确认"}, SimpleNamespace()))
+        self.assertTrue(visible({"status": "已确认"}, SimpleNamespace(all_prose=True)))

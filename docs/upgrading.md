@@ -19,6 +19,7 @@
      - `limits.card_format_from`：设为**下一章章号**（该章之前的旧六栏表控制卡仍兼容）。
      - `limits.gates_from`：设为下一章章号（开启 2000 字自写上限与卡内禁心理／因果词检查）；按需设置 `chapter_max_chars`、`acts_max` 与 `acts_max_from`。
      - `limits.style_guide_bytes` 调整为 `8000`，补充 `limits.writer_prompt_own_cjk: 200`。
+     - 写到一半改成“每章最多两幕”：`acts_max` 设为 2、`acts_max_from` 设为下一章章号，只管以后的新章；已写的章要不要按场景重新切章，见 [`references/prompt-flow.md`](../references/prompt-flow.md) 配方 B。
    - 在 `lint` 中按需补充 `banned_names`、`anachronisms`、`word_frequency`（空数组表示不启用）。
 5. **拆分规则单**：
    - 将 `references/style-guide.md` 精简为 ≤10 条的**写前正面写作标准**，保留作品专属语域与作者认可的原句例子；检查 `story.md` 的「基调与文风」只指向 `references/style-guide.md`，不另列规矩条目。

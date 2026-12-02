@@ -21,6 +21,8 @@
     prose-metrics <章号>        交稿比数：碎句率、一句话成段、叙述句均长、叙述认知词与重合率
     cut-check <原稿> <删后稿>   删稿核对：确认删后稿没有新加字
     cut-apply <草稿> <删句清单> 按删句清单安全删除正文（控制卡不动，找不到不改）
+    sent-diff <旧稿> <新稿>     按句比两稿：原样保留率与改、删、加的句子
+    prompt-render <提示文件>    取出存档的提示正文，路径换成 --root 下的绝对路径，查自写字数
     ready-chapter <章号>        核验通过后置为待审核，不生成正稿
 
 用法示例：
@@ -1513,6 +1515,91 @@ def cmd_cut_check(args):
     for piece in added[:20]:
         print(f"[新加] {piece}")
     return 1 if added else 0
+
+
+SENTENCE_RE = re.compile(r"[^。！？!?…\n]+(?:[。！？!?…]+[”’」』）)]*)?")
+
+
+def _diff_prose(path):
+    """取一份稿子的正文：草稿去掉 frontmatter 和控制卡，正稿去掉章标题；都去掉章末资料注。"""
+    text = Path(path).read_text(encoding="utf-8")
+    if text.startswith("---\n"):
+        _, body = split_frontmatter(text)
+        text = extract_final_prose(body)
+    text = re.sub(r"\A#[^\n]*\n", "", text.strip())
+    return re.split(r"\n---\n\s*\n?注[：:]", text)[0]
+
+
+def _sentences(text):
+    return [m.group().strip() for m in SENTENCE_RE.finditer(text)
+            if re.sub(r"[\s*]", "", m.group())]
+
+
+def cmd_sent_diff(args):
+    """按句比两稿：原样保留多少句，哪些句子改了、删了、加了。用于润句对照、作者手改复盘和比稿。"""
+    import difflib
+    try:
+        old_text, new_text = _diff_prose(args.old), _diff_prose(args.new)
+    except OSError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 2
+    old, new = _sentences(old_text), _sentences(new_text)
+    ops = difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes()
+    same = sum(i2 - i1 for tag, i1, i2, _, _ in ops if tag == "equal")
+    size = lambda t: len(re.sub(r"[\s*]", "", t))
+    print(f"旧稿 {size(old_text)} 字 {len(old)} 句；新稿 {size(new_text)} 字 {len(new)} 句；"
+          f"原样保留 {same} 句（{same * 100 // max(1, len(old))}%）。")
+    if args.summary:
+        return 0
+    labels = {"replace": "改", "delete": "删", "insert": "加"}
+    for tag, i1, i2, j1, j2 in ops:
+        if tag == "equal":
+            continue
+        print(f"- 【{labels[tag]}】旧：{''.join(old[i1:i2]) or '（无）'}")
+        print(f"  　　新：{''.join(new[j1:j2]) or '（无）'}")
+    return 0
+
+
+def _prompt_own_hanzi(text):
+    """规划会话自写的汉字数：去掉 frontmatter、代码块、行内代码和引用块（与 rules_audit 同一口径）。"""
+    text = re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.DOTALL)
+    text = re.sub(r"^```.*?^```[^\n]*$", "", text, flags=re.MULTILINE | re.DOTALL)
+    text = re.sub(r"`[^`\n]*`", "", text)
+    own = [line for line in text.splitlines() if not line.lstrip().startswith(">")]
+    return len(HANZI_RE.findall("\n".join(own)))
+
+
+def cmd_prompt_render(args):
+    """取出 editorial/prompts/ 里存档的提示正文，反引号里的相对路径换成 --root 下的绝对路径。
+
+    只换含“/”、不含空白、不是网址也不是绝对路径的反引号内容；`***` 这类不是路径的原样留。
+    自写汉字超过 limits.writer_prompt_own_cjk 就报错、不输出。
+    """
+    try:
+        text = Path(args.prompt).read_text(encoding="utf-8")
+    except OSError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 2
+    limit = LIMIT_CONFIG.get("writer_prompt_own_cjk", 200) or 0
+    own = _prompt_own_hanzi(text)
+    if limit and own > limit:
+        print(f"错误：提示自写 {own} 字，超过上限 {limit}（作者原话放引用块、路径放反引号不算）", file=sys.stderr)
+        return 1
+    body = re.sub(r"\A---\n.*?\n---\n", "", text, flags=re.DOTALL).strip()
+    root = Path(args.root).resolve() if args.root else ROOT
+
+    def absolutize(match):
+        inner = match.group(1)
+        if "/" not in inner or inner.startswith(("/", "~")) or "://" in inner or re.search(r"\s", inner):
+            return match.group(0)
+        return f"`{root / inner}`"
+
+    rendered = re.sub(r"`([^`\n]+)`", absolutize, body) + "\n"
+    if args.out:
+        Path(args.out).write_text(rendered, encoding="utf-8")
+    else:
+        sys.stdout.write(rendered)
+    return 0
 
 
 def cmd_cut_apply(args):
@@ -3977,9 +4064,15 @@ def _banned_name_hits(name, chapter, first_appearance=None):
     return hits
 
 
+def _prose_warnings_visible(fm, args):
+    """已确认章节的文风提示默认不列（正文已冻结，只会淹没要看的提示）；lint --all-prose 才列。"""
+    return fm.get("status") != "已确认" or bool(getattr(args, "all_prose", False))
+
+
 def cmd_lint(args):
     problems = []
     warnings = []
+    hidden_prose_warnings = 0
     chapters = _load_chapters()
     skeleton_problems, skeleton_warnings = _skeleton_lint(chapters)
     problems.extend(skeleton_problems)
@@ -4118,7 +4211,11 @@ def cmd_lint(args):
             problems.append(
                 f"[{category}] {rel} 正文第{prose_line}行命中「{matched}」：{advice}"
             )
-        for prose_line, category, matched, advice in find_prose_style_warnings(c["body"], status=c["fm"].get("status")):
+        prose_warnings = find_prose_style_warnings(c["body"], status=c["fm"].get("status"))
+        if not _prose_warnings_visible(c["fm"], args):
+            hidden_prose_warnings += len(prose_warnings)
+            prose_warnings = []
+        for prose_line, category, matched, advice in prose_warnings:
             warnings.append(
                 f"[{category}] {rel} 从正文第{prose_line}行起命中「{matched}」：{advice}"
             )
@@ -4297,6 +4394,8 @@ def cmd_lint(args):
 
     for warning in warnings:
         print(warning)
+    if hidden_prose_warnings:
+        print(f"（已确认章节的文风提示 {hidden_prose_warnings} 条未列出，加 --all-prose 查看）")
     if not problems:
         if warnings:
             print(f"\n未发现问题。另有 {len(warnings)} 条非阻塞提示。")
@@ -4372,6 +4471,18 @@ def main():
     p_cut_apply.add_argument("cuts")
     p_cut_apply.set_defaults(func=cmd_cut_apply)
 
+    p_sent = sub.add_parser("sent-diff", help="按句比两稿：原样保留率与改、删、加的句子")
+    p_sent.add_argument("old")
+    p_sent.add_argument("new")
+    p_sent.add_argument("--summary", action="store_true", help="只打一行统计")
+    p_sent.set_defaults(func=cmd_sent_diff)
+
+    p_render = sub.add_parser("prompt-render", help="取出存档提示的正文，路径换成 --root 下的绝对路径，查自写字数")
+    p_render.add_argument("prompt")
+    p_render.add_argument("--root", help="外部模型的工作区根目录，默认本项目根目录")
+    p_render.add_argument("--out", help="写进文件，不给就打到标准输出")
+    p_render.set_defaults(func=cmd_prompt_render)
+
     p_review_text = sub.add_parser("review-text", help="只读输出草稿正文，不写缓存或记录")
     p_review_text.add_argument("chapter", type=int)
     p_review_text.set_defaults(func=cmd_review_text)
@@ -4413,6 +4524,7 @@ def main():
     p_reindex.set_defaults(func=cmd_reindex)
 
     p_lint = sub.add_parser("lint", help="轻量一致性检查")
+    p_lint.add_argument("--all-prose", action="store_true", help="已确认章节的文风提示也列出来")
     p_lint.set_defaults(func=cmd_lint)
 
     p_compile = sub.add_parser("compile", help="拼出完整稿件")
