@@ -2154,6 +2154,16 @@ def _chapter_by_number(chapters, number):
     return next((c for c in chapters if c["fm"].get("chapter") == number), None)
 
 
+def _last_written_chapter(chapters):
+    """最后一章写了正文的章号；只开了卡、还没写正文的章不算。"""
+    numbered = [c for c in chapters if isinstance(c["fm"].get("chapter"), int)]
+    for chapter in sorted(numbered, key=lambda c: c["fm"]["chapter"], reverse=True):
+        _hydrate_chapter(chapter)
+        if extract_final_prose(chapter["body"]).strip():
+            return chapter["fm"]["chapter"]
+    return 0
+
+
 def _markdown_table(headers, rows):
     lines = [
         "| " + " | ".join(headers) + " |",
@@ -3647,9 +3657,11 @@ def cmd_context_audit(args):
     max_chapter = max((c["fm"].get("chapter") or 0 for c in _load_chapters(full=False)), default=0)
     try:
         chapters = _load_chapters(full=False)
-        _, selected, omitted = build_context("plan", max_chapter + 1, [], [], default_context_limit)
+        # 卡可以提前开好几章；下一章计划包接在最后一章写了正文的章后面，才有上章结尾可承接。
+        written_chapter = _last_written_chapter(chapters)
+        _, selected, omitted = build_context("plan", written_chapter + 1, [], [], default_context_limit)
         estimate = sum(candidate.size for candidate in selected)
-        previous = _chapter_by_number(chapters, max_chapter)
+        previous = _chapter_by_number(chapters, written_chapter)
         chars = _character_file_map("standard")
         expected_profiles = set()
         if previous:
@@ -3665,7 +3677,7 @@ def cmd_context_audit(args):
         has_ending = not previous or any(candidate.label == "上章结尾原文" for candidate in selected)
         has_timeline = _full_timeline_loaded(selected)
         missing_materials = _missing_required_chapter_materials(
-            "plan", max_chapter + 1, previous["fm"] if previous else {}, selected,
+            "plan", written_chapter + 1, previous["fm"] if previous else {}, selected,
         )
         omitted_direct_profiles = [
             candidate.path.stem for candidate in omitted
@@ -3673,7 +3685,7 @@ def cmd_context_audit(args):
         ]
         complete = not missing_profiles and has_state and has_ending and has_timeline and not omitted_direct_profiles and not missing_materials
         status = "OK" if estimate <= default_context_limit and complete else "缺项"
-        print(f"- 默认下一章计划包: {estimate}/{default_context_limit} 字符 [{status}]")
+        print(f"- 默认下一章计划包（第{written_chapter + 1}章）: {estimate}/{default_context_limit} 字符 [{status}]")
         if missing_profiles:
             print(f"  - 缺少上章人物热档: {'、'.join(missing_profiles)}")
         if omitted_direct_profiles:

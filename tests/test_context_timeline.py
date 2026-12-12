@@ -216,6 +216,20 @@ class ContextTimelineTests(unittest.TestCase):
                     self.assertEqual(code, 1, stdout.getvalue())
                     self.assertIn("故事时间线未作为完整 P0 源文恰好载入一次", stdout.getvalue())
 
+    def test_context_audit_plans_after_last_chapter_with_prose(self):
+        # 第3章只开了卡、还没正文：下一章计划包应接在第2章后面，有上章结尾可承接。
+        self.write("chapters/drafts/卷一/0003-测试.md", (
+            "---\nchapter: 3\nvolume: 1\ntitle: 测试\nstatus: draft\npov: 甲\n"
+            "characters: [甲]\nmentions: [乙]\nobjects: [包袱]\nlocations: [门口]\nsummary: 等门。\n"
+            "---\n\n## 本章控制卡\n\n- 场面简报：甲在门口等。\n\n" + VALID_ACT_PLAN + "\n---\n"
+        ))
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            self.story.cmd_context_audit(SimpleNamespace())
+        output = stdout.getvalue()
+        self.assertIn("默认下一章计划包（第3章）", output)
+        self.assertNotIn("缺少上章结尾原文", output)
+
     def test_context_audit_detects_missing_required_materials_without_omission_entries(self):
         original_build = self.story.build_context
         for task in ("plan", "write", "revise", "review"):
