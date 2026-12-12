@@ -3662,13 +3662,15 @@ def cmd_context_audit(args):
         _, selected, omitted = build_context("plan", written_chapter + 1, [], [], default_context_limit)
         estimate = sum(candidate.size for candidate in selected)
         previous = _chapter_by_number(chapters, written_chapter)
+        # 跟计划包选人一个口径：下一章卡已填出场人物，就按它查；没填才承接上章出场人物。
+        planned = _chapter_by_number(chapters, written_chapter + 1)
+        roster_fm = planned["fm"] if planned and planned["fm"].get("characters") else (previous["fm"] if previous else {})
         chars = _character_file_map("standard")
         expected_profiles = set()
-        if previous:
-            for name in [previous["fm"].get("pov"), *(previous["fm"].get("characters") or [])]:
-                path = chars.get(str(name))
-                if path:
-                    expected_profiles.add(path.stem)
+        for name in [roster_fm.get("pov"), *(roster_fm.get("characters") or [])]:
+            path = chars.get(str(name))
+            if path:
+                expected_profiles.add(path.stem)
         selected_profiles = {
             candidate.path.stem for candidate in selected if candidate.label.startswith("人物：")
         }
@@ -3677,7 +3679,7 @@ def cmd_context_audit(args):
         has_ending = not previous or any(candidate.label == "上章结尾原文" for candidate in selected)
         has_timeline = _full_timeline_loaded(selected)
         missing_materials = _missing_required_chapter_materials(
-            "plan", written_chapter + 1, previous["fm"] if previous else {}, selected,
+            "plan", written_chapter + 1, roster_fm, selected,
         )
         omitted_direct_profiles = [
             candidate.path.stem for candidate in omitted

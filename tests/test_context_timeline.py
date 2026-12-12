@@ -230,6 +230,21 @@ class ContextTimelineTests(unittest.TestCase):
         self.assertIn("默认下一章计划包（第3章）", output)
         self.assertNotIn("缺少上章结尾原文", output)
 
+    def test_context_audit_checks_planned_roster_when_next_card_lists_characters(self):
+        # 下一章卡已填出场人物（上章的人没再出场）：按卡上的人查，不按上章人物报缺。
+        self.write("chapters/drafts/卷一/0003-测试.md", (
+            "---\nchapter: 3\nvolume: 1\ntitle: 测试\nstatus: draft\npov: 乙\n"
+            "characters: [乙]\nmentions: []\nobjects: []\nlocations: [门口]\nsummary: 乙来。\n"
+            "---\n\n## 本章控制卡\n\n- 场面简报：乙在门口。\n\n" + VALID_ACT_PLAN + "\n---\n"
+        ))
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            self.story.cmd_context_audit(SimpleNamespace())
+        output = stdout.getvalue()
+        self.assertIn("默认下一章计划包（第3章）", output)
+        self.assertNotIn("人物：甲", output)
+        self.assertNotIn("缺少上章人物热档", output)
+
     def test_context_audit_detects_missing_required_materials_without_omission_entries(self):
         original_build = self.story.build_context
         for task in ("plan", "write", "revise", "review"):
