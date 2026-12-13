@@ -29,7 +29,8 @@ class ProseProfileTests(unittest.TestCase):
 
     def test_dialogue_warning_is_optional_and_does_not_trigger_on_three_paragraphs(self):
         four="---\n\n“甲。”\n\n“乙。”\n\n“丙。”\n\n“丁。”"
-        self.assertNotIn("纯对白串",[item[1] for item in self.story.find_prose_style_warnings(four)])
+        with mock.patch.object(self.story,"LINT_CONFIG",{}):  # 默认关闭；不依赖本项目实际配置
+            self.assertNotIn("纯对白串",[item[1] for item in self.story.find_prose_style_warnings(four)])
         with mock.patch.object(self.story,"LINT_CONFIG",{"bare_dialogue":{"enabled":True}}):
             self.assertIn("纯对白串",[item[1] for item in self.story.find_prose_style_warnings(four)])
             self.assertNotIn("纯对白串",[item[1] for item in self.story.find_prose_style_warnings(four.rsplit("\n\n",1)[0])])
